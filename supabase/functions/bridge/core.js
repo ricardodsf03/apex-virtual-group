@@ -313,33 +313,53 @@ export function buildPlanPrompt(decision, director, board = []) {
   return { system, user };
 }
 
-export async function callClaude(fetchFn, { apiKey, model = DEFAULT_MODEL, system, user, timeoutMs = 90_000 }) {
-  if (!apiKey) throw new AgentError("A chave da Claude API não está configurada (ANTHROPIC_API_KEY).");
+// Lê a explicação de erro devolvida pelo provedor (sem dados sensíveis).
+async function providerMessage(response) {
+  try {
+    const body = await response.json();
+    const text = body?.error?.message ?? body?.message ?? "";
+    return String(text).replace(/\s+/g, " ").slice(0, 160);
+  } catch {
+    return "";
+  }
+}
+
+function explain(provider, status, detail) {
+  const name = provider === "groq" ? "API do Groq" : "Claude API";
+  const keyVar = provider === "groq" ? "GROQ_API_KEY" : "ANTHROPIC_API_KEY";
+  if (/credit balance|insufficient|billing|quota/i.test(detail)) {
+    return `A ${name} recusou por falta de saldo ou cota: ${detail}`;
+  }
+  if (status === 401 || status === 403) return `A chave da ${name} foi recusada (${keyVar}).`;
+  if (status === 429) return `A ${name} está no limite de uso. Espere um pouco e tente de novo.`;
+  return `A ${name} recusou o pedido (HTTP ${status})${detail ? `: ${detail}` : "."}`;
+}
+
+async function post(fetchFn, url, headers, body, provider, timeoutMs) {
   const signal = typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined;
   let response;
   try {
-    response = await fetchFn("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "x-api-key": apiKey,
-        "anthropic-version": "2023-06-01",
-        "content-type": "application/json"
-      },
-      body: JSON.stringify({
-        model,
-        max_tokens: PLAN_MAX_TOKENS,
-        system,
-        messages: [{ role: "user", content: user }]
-      }),
-      signal
-    });
+    response = await fetchFn(url, { method: "POST", headers, body: JSON.stringify(body), signal });
   } catch {
-    throw new AgentError("A Claude API não respondeu a tempo. Tente de novo.");
+    const name = provider === "groq" ? "API do Groq" : "Claude API";
+    throw new AgentError(`A ${name} não respondeu a tempo. Tente de novo.`);
   }
-  if (response.status === 401) throw new AgentError("A chave da Claude API foi recusada (ANTHROPIC_API_KEY).");
-  if (response.status === 429) throw new AgentError("A Claude API está com limite de uso. Tente daqui a pouco.");
-  if (!response.ok) throw new AgentError(`A Claude API recusou o pedido (HTTP ${response.status}).`);
-  const data = await response.json();
+  if (!response.ok) throw new AgentError(explain(provider, response.status, await providerMessage(response)));
+  return response.json();
+}
+
+export async function callClaude(fetchFn, { apiKey, model = DEFAULT_MODEL, system, user, timeoutMs = 90_000 }) {
+  if (!apiKey) throw new AgentError("A chave da Claude API não está configurada (ANTHROPIC_API_KEY).");
+  const data = await post(fetchFn, "https://api.anthropic.com/v1/messages", {
+    "x-api-key": apiKey,
+    "anthropic-version": "2023-06-01",
+    "content-type": "application/json"
+  }, {
+    model,
+    max_tokens: PLAN_MAX_TOKENS,
+    system,
+    messages: [{ role: "user", content: user }]
+  }, "claude", timeoutMs);
   const text = (data?.content ?? [])
     .filter(block => block?.type === "text")
     .map(block => block.text)
@@ -347,6 +367,46 @@ export async function callClaude(fetchFn, { apiKey, model = DEFAULT_MODEL, syste
     .trim();
   if (!text) throw new AgentError("A Claude API devolveu uma resposta vazia.");
   return { text, truncated: data?.stop_reason === "max_tokens" };
+}
+
+// Groq (plano gratuito): API compatível com a da OpenAI. Raciocínio no nível
+// baixo e escondido, para gastar menos do limite e devolver só o plano.
+export const GROQ_DEFAULT_MODEL = "openai/gpt-oss-120b";
+export const GROQ_MAX_TOKENS = 5000;
+
+export async function callGroq(fetchFn, { apiKey, model = GROQ_DEFAULT_MODEL, system, user, timeoutMs = 90_000 }) {
+  if (!apiKey) throw new AgentError("A chave da API do Groq não está configurada (GROQ_API_KEY).");
+  const body = {
+    model,
+    messages: [
+      { role: "system", content: system },
+      { role: "user", content: user }
+    ],
+    max_completion_tokens: GROQ_MAX_TOKENS,
+    temperature: 0.5
+  };
+  if (/gpt-oss/.test(model)) {
+    body.reasoning_effort = "low";
+    body.include_reasoning = false;
+  }
+  const data = await post(fetchFn, "https://api.groq.com/openai/v1/chat/completions", {
+    Authorization: `Bearer ${apiKey}`,
+    "content-type": "application/json"
+  }, body, "groq", timeoutMs);
+  const choice = data?.choices?.[0];
+  const text = String(choice?.message?.content ?? "").trim();
+  if (!text) throw new AgentError("A API do Groq devolveu uma resposta vazia. Tente de novo.");
+  return { text, truncated: choice?.finish_reason === "length" };
+}
+
+// Escolhe o provedor: Groq (grátis) se houver chave; senão, Claude.
+export function chooseProvider({ groqKey, anthropicKey, groqModel, anthropicModel } = {}) {
+  if (groqKey) return { provider: "groq", apiKey: groqKey, model: groqModel || GROQ_DEFAULT_MODEL };
+  return { provider: "claude", apiKey: anthropicKey || "", model: anthropicModel || DEFAULT_MODEL };
+}
+
+export function callModel(fetchFn, { provider = "claude", ...options }) {
+  return provider === "groq" ? callGroq(fetchFn, options) : callClaude(fetchFn, options);
 }
 
 export function planRecord(decision, director, markdown, { model = DEFAULT_MODEL, truncated = false } = {}) {
@@ -364,12 +424,13 @@ export function planRecord(decision, director, markdown, { model = DEFAULT_MODEL
   return { path: planPath(decision), content: lines.join("\n") };
 }
 
-export async function executePlan({ decision, director, board, fetchFn, appId, privateKey, owner, repo, apiKey, model, now }) {
+export async function executePlan({ decision, director, board, fetchFn, appId, privateKey, owner, repo, provider = "claude", apiKey, model, now }) {
   if (decision?.status !== "Aprovada") throw new Error("Só decisões aprovadas podem ir para o repositório.");
   const author = director ?? { role_code: planAuthorRole(decision), name: "Diretor", description: "" };
   const prompt = buildPlanPrompt(decision, author, board);
-  const answer = await callClaude(fetchFn, { apiKey, model, ...prompt });
-  const record = planRecord(decision, author, answer.text, { model: model || DEFAULT_MODEL, truncated: answer.truncated });
+  const usedModel = model || (provider === "groq" ? GROQ_DEFAULT_MODEL : DEFAULT_MODEL);
+  const answer = await callModel(fetchFn, { provider, apiKey, model: usedModel, ...prompt });
+  const record = planRecord(decision, author, answer.text, { model: usedModel, truncated: answer.truncated });
   if (findSecrets(record.content)) throw new AgentError("O plano gerado parece conter uma chave ou senha e foi descartado.");
   const appJwt = await createAppJwt(appId, privateKey, now);
   const token = await getInstallationToken(fetchFn, appJwt, owner, repo);

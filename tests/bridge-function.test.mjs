@@ -32,6 +32,7 @@ async function loadHandler() {
       SUPABASE_SECRET_KEYS: JSON.stringify({ default: "sb_secret_x" }),
       GITHUB_APP_ID: " 123456\n",
       ANTHROPIC_API_KEY: globalThis.__noClaudeKey ? undefined : "chave-claude",
+      GROQ_API_KEY: globalThis.__groqKey,
       GITHUB_APP_PRIVATE_KEY: PEM
     })[name] },
     serve: fn => { handler = fn; }
@@ -91,6 +92,10 @@ function fakeSupabase(state) {
 function fakeGitHub({ failOn = null } = {}) {
   const calls = [];
   globalThis.fetch = async (url, init) => {
+    if (url === "https://api.groq.com/openai/v1/chat/completions") {
+      calls.push({ method: "POST", path: "groq", body: JSON.parse(init.body) });
+      return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: "## Objetivo\n\nGrátis." }, finish_reason: "stop" }] }) };
+    }
     if (url === "https://api.anthropic.com/v1/messages") {
       calls.push({ method: "POST", path: "claude", body: JSON.parse(init.body) });
       return { ok: true, status: 200, json: async () => ({ content: [{ type: "text", text: "## Objetivo\n\nPlano." }], stop_reason: "end_turn" }) };
@@ -219,4 +224,16 @@ test("plano sem chave da Claude API: erro claro e nada no GitHub", async () => {
 test("tipo de pedido desconhecido é recusado", async () => {
   fakeSupabase(baseState()); fakeGitHub();
   assert.equal((await call(handler, { body: { decision_id: DECISION_ID, kind: "codigo" } })).status, 400);
+});
+
+test("com GROQ_API_KEY a função usa o Groq (grátis) em vez do Claude", async () => {
+  const state = baseState(); fakeSupabase(state); const gh = fakeGitHub();
+  globalThis.__groqKey = "chave-groq";
+  const response = await call(handler, { body: { decision_id: DECISION_ID, kind: "plan" } });
+  globalThis.__groqKey = undefined;
+  assert.equal(response.status, 200);
+  assert.ok(gh.some(c => c.path === "groq"));
+  assert.ok(!gh.some(c => c.path === "claude"));
+  const groq = gh.find(c => c.path === "groq");
+  assert.match(groq.body.messages[0].content, /CFO \(Diretor Financeiro\)/);
 });
