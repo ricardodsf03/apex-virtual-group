@@ -349,3 +349,11 @@ test("plano pelo Groq vira Draft PR e o arquivo diz qual modelo escreveu", async
   assert.match(tree.body.tree[0].content, /openai\/gpt-oss-120b/);
   assert.ok(calls.some(c => c.path === "groq"));
 });
+
+test("plano gerado sai sem espaços no fim das linhas (o CI recusa)", () => {
+  const record = planRecord(DECISION, CFO, "## Passos\r\n1. Fazer  \n   - detalhe   \n\n\n\n## Fim\t");
+  assert.equal(/[ \t]+$/m.test(record.content), false);
+  assert.ok(!record.content.includes("\r"));
+  assert.ok(!record.content.includes("\n\n\n"));
+  assert.match(record.content, /1\. Fazer\n   - detalhe\n\n## Fim/);
+});

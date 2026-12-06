@@ -1,4 +1,4 @@
-const APP_VERSION = "0.9.1";
+const APP_VERSION = "0.9.2";
 const STORAGE_KEY = "apex.core.v02";
 const $ =(selector) => document.querySelector(selector);
 
