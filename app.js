@@ -1,4 +1,4 @@
-const APP_VERSION = "0.8.1";
+const APP_VERSION = "0.9.0";
 const STORAGE_KEY = "apex.core.v02";
 const $ =(selector) => document.querySelector(selector);
 
@@ -304,9 +304,10 @@ function renderAll() {
   renderDecisions();
   renderActivities();
   renderStats();
+  notify("apex:rendered");
 }
 
-const views = ["overview","board","projects","tasks","decisions","documents"];
+const views = ["overview","board","office","projects","tasks","decisions","documents"];
 
 function showView(view) {
   if (!views.includes(view)) return;
@@ -319,12 +320,16 @@ function showView(view) {
   $("#pageTitle").textContent = ({
     overview:"Visão geral",
     board:"Conselho de administração",
+    office:"Escritório 3D",
     projects:"Projetos",
     tasks:"Tarefas",
     decisions:"Decisões",
     documents:"Documentos"
   })[view];
   $("#sidebar").classList.remove("open");
+  if (typeof CustomEvent === "function") {
+    window.dispatchEvent?.(new CustomEvent("apex:view", { detail: { view } }));
+  }
 }
 
 document.querySelectorAll(".nav-item").forEach(button =>

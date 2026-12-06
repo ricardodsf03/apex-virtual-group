@@ -1,5 +1,5 @@
 // Mantenha esta versão igual a APP_VERSION em app.js (o quality gate verifica).
-const VERSION = "0.8.1";
+const VERSION = "0.9.0";
 const CACHE = `apex-v${VERSION}`;
 const FONT_CACHE = "apex-fonts";
 
@@ -15,6 +15,10 @@ const ASSETS = [
   "./sync-core.js",
   "./supabase-sync.js",
   "./supabase-bridge.js",
+  "./office-core.js",
+  "./office3d.js",
+  "./vendor/three/three.module.min.js",
+  "./vendor/three/OrbitControls.js",
   "./manifest.json",
   "./icons/icon.svg",
   "./icons/icon-192.png",

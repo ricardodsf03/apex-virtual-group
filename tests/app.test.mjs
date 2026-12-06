@@ -12,7 +12,7 @@ test("arranque limpo cria estado inicial e grava-o", () => {
   assert.equal(state.projects.length, 2);
   assert.equal(state.tasks.length, 6);
   assert.equal(state.activities.length, 1);
-  assert.match(state.activities[0].message, /0\.8\.1/);
+  assert.match(state.activities[0].message, /0\.9\.0/);
   assert.equal(saved(app).tasks.length, 6);
 });
 
@@ -119,8 +119,8 @@ test("cabeçalho mostra o dia da semana atual e a versão", () => {
     .toLocaleDateString("pt-BR", { weekday: "long" })
     .toUpperCase();
   assert.equal(app.element("#todayLabel").textContent, `${weekday} · WORKSPACE`);
-  assert.equal(app.element("#appVersion").textContent, "v0.8.1");
-  assert.equal(app.element("#footerVersion").textContent, "v0.8.1");
+  assert.equal(app.element("#appVersion").textContent, "v0.9.0");
+  assert.equal(app.element("#footerVersion").textContent, "v0.9.0");
 });
 
 test("conselho mostra 6 diretores no painel e 9 na vista completa", () => {
@@ -248,4 +248,11 @@ test("decisão sem justificativa suficiente é rejeitada", () => {
   app.fire("#saveDecisionBtn");
   assert.equal(app.run("state.decisions.length"), 0);
   assert.match(app.alerts[0], /justificativa/);
+});
+
+test("vista do Escritório 3D existe e tem título", () => {
+  const app = createApp();
+  assert.ok(app.run("views.includes('office')"));
+  app.run("showView('office')");
+  assert.equal(app.element("#pageTitle").textContent, "Escritório 3D");
 });

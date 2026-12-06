@@ -39,3 +39,19 @@ dialog select{width:100%;border:1px solid #344761;border-radius:10px;background:
 .decision-row a{color:#9fc1ff}.bridge-error{color:#f2a9b6!important}
 footer span span{float:none}
 .decision-actions .secondary{background:#26374e;color:#eaf2fc}
+.office-layout{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px;align-items:stretch}
+.office-stage{position:relative;min-height:520px;height:calc(100vh - 260px);border-radius:var(--radius);overflow:hidden;background:radial-gradient(circle at 50% 30%,#2a0f4a,#0c0616 70%);border:1px solid #3a2459;touch-action:none}
+.office-stage canvas{display:block;width:100%!important;height:100%!important}
+.office-status{position:absolute;inset:auto 16px 16px 16px;margin:0;padding:10px 14px;border-radius:12px;background:rgba(10,4,20,.8);color:#e7dcff;font-size:12px}
+.office-panel{overflow:auto;max-height:calc(100vh - 260px);min-height:520px}
+.office-panel h2{margin:6px 0 8px}.office-panel h3{font-size:13px;margin:18px 0 8px}
+.office-chips{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
+.office-chip{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:10px;border-radius:12px;border:1px solid var(--chip);background:#120a22;color:var(--text);text-align:left}
+.office-chip b{color:var(--chip);font-size:14px}.office-chip span{font-size:10px;color:var(--muted)}
+.office-stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.office-stats div{background:#120a22;border:1px solid var(--line);border-radius:12px;padding:10px}
+.office-stats b{display:block;font-size:22px}.office-stats span{font-size:10px;color:var(--muted)}
+.office-stats .alert{border-color:#ff5a6e}.office-stats .alert b{color:#ff8a98}
+.office-tasks{list-style:none;padding:0;margin:0;display:grid;gap:8px;font-size:12px}
+.office-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+@media(max-width:1000px){.office-layout{grid-template-columns:1fr}.office-stage{height:62vh;min-height:380px}.office-panel{max-height:none;min-height:0}}
