@@ -85,7 +85,9 @@ Numa decisão aprovada, **Pedir plano ao diretor** faz o diretor que propôs a d
 - A Bridge commita o plano em `docs/planos/<data>-<nome>.md` num branch `apex/plano-*` e abre um Draft PR. O agente não escolhe caminhos nem altera código.
 - O texto da decisão vai para o modelo marcado como dado (não como instrução). O plano passa pelo filtro de segredos antes de ir para o GitHub.
 - A auditoria (`bridge_runs`) distingue `record` (registro) de `plan` (plano): no máximo um de cada por decisão.
-- Segredos (Supabase › Edge Functions › Secrets): `ANTHROPIC_API_KEY` (obrigatório para os planos) e `ANTHROPIC_MODEL` (opcional; padrão em `core.js`).
+- Provedor de IA (v0.9.1): se existir `GROQ_API_KEY`, os planos usam o **Groq** (plano gratuito, modelo `openai/gpt-oss-120b`, raciocínio baixo); senão, a **Claude API** (`ANTHROPIC_API_KEY`). Opcionais: `GROQ_MODEL` e `ANTHROPIC_MODEL`.
+- Erros do provedor aparecem com a explicação dele (por exemplo, falta de saldo ou limite de uso).
+- Limites do Groq grátis (referência; o valor exato está em console.groq.com › Limits): ~200 mil tokens/dia e ~8 mil/minuto. Um plano gasta ~2 mil tokens: dezenas por dia, ~3 por minuto.
 - O agente recebe a lista real dos 9 diretores da organização e só atribui responsáveis entre eles e o Fundador (v0.8.1).
 - A justificativa da decisão é obrigatória (mínimo de 20 caracteres): é a base do plano (v0.8.1).
 - Custo: cada plano é uma chamada à Claude API, paga por uso na conta Anthropic do fundador.

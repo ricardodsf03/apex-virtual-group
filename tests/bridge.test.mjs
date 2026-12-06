@@ -270,3 +270,82 @@ test("conselho no prompt: cargos reais em ordem; sem dados, os 9 códigos", () =
   assert.equal(boardSummary([]).split("\n").length, 10);
   assert.match(buildPlanPrompt(DECISION, CFO, board).system, /- CTO \(Diretor de Tecnologia\): Arquitetura\./);
 });
+
+// ---------------------------------------------------------------------------
+// Groq (plano gratuito) e escolha do provedor
+// ---------------------------------------------------------------------------
+import { callGroq, chooseProvider, GROQ_DEFAULT_MODEL } from "../supabase/functions/bridge/core.js";
+
+function groqFake({ status = 200, content = "## Objetivo\n\nGrátis.", finish = "stop", error = null } = {}) {
+  const calls = [];
+  const fetchFn = async (url, init) => {
+    calls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+    return { ok: status < 300, status, json: async () => error
+      ? { error: { message: error } }
+      : { choices: [{ message: { content }, finish_reason: finish }] } };
+  };
+  return { calls, fetchFn };
+}
+
+test("Groq: endpoint, modelo, raciocínio baixo e resposta limpa", async () => {
+  const fake = groqFake();
+  const answer = await callGroq(fake.fetchFn, { apiKey: "gk", system: "s", user: "u" });
+  assert.equal(answer.text, "## Objetivo\n\nGrátis.");
+  assert.equal(answer.truncated, false);
+  const call = fake.calls[0];
+  assert.equal(call.url, "https://api.groq.com/openai/v1/chat/completions");
+  assert.equal(call.headers.Authorization, "Bearer gk");
+  assert.equal(call.body.model, GROQ_DEFAULT_MODEL);
+  assert.equal(call.body.reasoning_effort, "low");
+  assert.equal(call.body.include_reasoning, false);
+  assert.deepEqual(call.body.messages.map(m => m.role), ["system", "user"]);
+  // modelos sem raciocínio não recebem esses campos
+  const llama = groqFake();
+  await callGroq(llama.fetchFn, { apiKey: "gk", model: "llama-3.3-70b-versatile", system: "s", user: "u" });
+  assert.equal("reasoning_effort" in llama.calls[0].body, false);
+});
+
+test("Groq: erros claros (chave, limite, vazio, corte)", async () => {
+  await assert.rejects(callGroq(groqFake().fetchFn, { apiKey: "", system: "s", user: "u" }), /GROQ_API_KEY/);
+  await assert.rejects(callGroq(groqFake({ status: 401 }).fetchFn, { apiKey: "k", system: "s", user: "u" }), /chave da API do Groq foi recusada/);
+  await assert.rejects(callGroq(groqFake({ status: 429 }).fetchFn, { apiKey: "k", system: "s", user: "u" }), /limite de uso/);
+  await assert.rejects(callGroq(groqFake({ content: "" }).fetchFn, { apiKey: "k", system: "s", user: "u" }), /vazia/);
+  const cut = await callGroq(groqFake({ finish: "length" }).fetchFn, { apiKey: "k", system: "s", user: "u" });
+  assert.equal(cut.truncated, true);
+});
+
+test("Claude: falta de saldo aparece com a explicação do provedor", async () => {
+  const fetchFn = async () => ({ ok: false, status: 400,
+    json: async () => ({ type: "error", error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API." } }) });
+  const error = await callClaude(fetchFn, { apiKey: "k", system: "s", user: "u" }).catch(e => e);
+  assert.ok(error instanceof AgentError);
+  assert.match(publicError(error), /falta de saldo ou cota: Your credit balance is too low/);
+  const other = async () => ({ ok: false, status: 400, json: async () => ({ error: { message: "max_tokens too big" } }) });
+  assert.match((await callClaude(other, { apiKey: "k", system: "s", user: "u" }).catch(e => e)).message, /HTTP 400\): max_tokens too big/);
+});
+
+test("escolha do provedor: Groq quando há chave, senão Claude", () => {
+  assert.deepEqual(chooseProvider({ groqKey: "g", anthropicKey: "a" }), { provider: "groq", apiKey: "g", model: GROQ_DEFAULT_MODEL });
+  assert.deepEqual(chooseProvider({ anthropicKey: "a" }), { provider: "claude", apiKey: "a", model: DEFAULT_MODEL });
+  assert.equal(chooseProvider({ groqKey: "g", groqModel: "llama-3.3-70b-versatile" }).model, "llama-3.3-70b-versatile");
+  assert.equal(chooseProvider({}).provider, "claude");
+});
+
+test("plano pelo Groq vira Draft PR e o arquivo diz qual modelo escreveu", async () => {
+  const gh = fakeGitHub();
+  const calls = gh.calls;
+  const fetchFn = async (url, init) => {
+    if (url.startsWith("https://api.groq.com/")) {
+      calls.push({ method: "POST", path: "groq" });
+      return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: "## Objetivo\n\nGrátis." }, finish_reason: "stop" }] }) };
+    }
+    return gh.fetchFn(url, init);
+  };
+  await executePlan({
+    decision: DECISION, director: CFO, fetchFn, appId: "1", privateKey: PKCS1,
+    owner: "o", repo: "r", provider: "groq", apiKey: "gk"
+  });
+  const tree = calls.find(c => c.path.endsWith("/git/trees"));
+  assert.match(tree.body.tree[0].content, /openai\/gpt-oss-120b/);
+  assert.ok(calls.some(c => c.path === "groq"));
+});

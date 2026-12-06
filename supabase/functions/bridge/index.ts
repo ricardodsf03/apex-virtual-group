@@ -4,7 +4,9 @@
 //   GITHUB_APP_ID            número da GitHub App
 //   GITHUB_APP_PRIVATE_KEY   chave privada (.pem) da app, conteúdo completo
 //   BRIDGE_REPO              opcional, "dono/repositório" (padrão abaixo)
-//   ANTHROPIC_API_KEY        chave da Claude API (só para os planos dos diretores)
+//   GROQ_API_KEY             chave do Groq (plano gratuito); se existir, é usada nos planos
+//   GROQ_MODEL               opcional, modelo do Groq (padrão em core.js)
+//   ANTHROPIC_API_KEY        chave da Claude API (usada quando não há chave do Groq)
 //   ANTHROPIC_MODEL          opcional, modelo do Claude (padrão em core.js)
 // SUPABASE_URL e as chaves do projeto (SUPABASE_PUBLISHABLE_KEYS e
 // SUPABASE_SECRET_KEYS, ou as antigas SUPABASE_ANON_KEY e
@@ -14,7 +16,7 @@
 // Implantar com verify_jwt = false: a sessão do usuário é verificada abaixo
 // (auth.getUser), como recomenda o Supabase para as chaves novas.
 import { createClient } from "npm:@supabase/supabase-js@2.109.0";
-import { executeDecision, executePlan, planAuthorRole, publicError } from "./core.js";
+import { chooseProvider, executeDecision, executePlan, planAuthorRole, publicError } from "./core.js";
 
 const DEFAULT_REPO = "ricardodsf03/apex-virtual-group";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -140,8 +142,12 @@ Deno.serve(async request => {
         ...github,
         director,
         board: board ?? [],
-        apiKey: (Deno.env.get("ANTHROPIC_API_KEY") ?? "").trim(),
-        model: (Deno.env.get("ANTHROPIC_MODEL") ?? "").trim() || undefined
+        ...chooseProvider({
+          groqKey: (Deno.env.get("GROQ_API_KEY") ?? "").trim(),
+          groqModel: (Deno.env.get("GROQ_MODEL") ?? "").trim(),
+          anthropicKey: (Deno.env.get("ANTHROPIC_API_KEY") ?? "").trim(),
+          anthropicModel: (Deno.env.get("ANTHROPIC_MODEL") ?? "").trim()
+        })
       });
     } else {
       result = await executeDecision(github);
