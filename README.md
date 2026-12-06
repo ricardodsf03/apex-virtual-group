@@ -101,6 +101,12 @@ Vista **Escritório 3D**: a sede virtual da Apex, com os 9 diretores do conselho
 - Código: `office-core.js` (modelo, testado em Node) e `office3d.js` (cena). three.js r170 fica em `vendor/three/` (cópia oficial, MIT), carregado só quando a vista abre, e funciona offline.
 - Sem WebGL, a vista avisa e o resto do app continua igual.
 
+## Perfil da empresa e conversa com os diretores (v0.10.0)
+- **Perfil da empresa** (Documentos): um texto que todos os agentes leem antes de responder ou planejar (fase, equipe, orçamento, ferramentas). Só o dono grava; tabela `company_profiles`.
+- **Conversa com um diretor** (Escritório 3D → tocar numa sala): o diretor responde com base no perfil, no conselho e nas tarefas e decisões dele. As respostas têm **Virar tarefa** e **Virar decisão** (pendente da sua aprovação).
+- Histórico e auditoria em `agent_messages` (o navegador só lê; quem grava é a função). Limite de **60 mensagens por 24 h** por organização (`CHAT_DAILY_LIMIT`).
+- Usa o mesmo provedor dos planos (Groq grátis, ou Claude). Uma mensagem gasta ~2 mil tokens.
+
 ## Cargos
 | Código | Cargo |
 | --- | --- |

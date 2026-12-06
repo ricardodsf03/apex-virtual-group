@@ -357,3 +357,63 @@ test("plano gerado sai sem espaços no fim das linhas (o CI recusa)", () => {
   assert.ok(!record.content.includes("\n\n\n"));
   assert.match(record.content, /1\. Fazer\n   - detalhe\n\n## Fim/);
 });
+
+// ---------------------------------------------------------------------------
+// Perfil da empresa e conversa com diretores (v0.10.0)
+// ---------------------------------------------------------------------------
+import { profileBlock, buildChatPrompt, chatWithDirector, validateQuestion, isDirectorRole }
+  from "../supabase/functions/bridge/core.js";
+
+test("perfil da empresa entra no plano como dado; sem perfil, o agente não presume", () => {
+  const withProfile = buildPlanPrompt(DECISION, CFO, [], "Fundador solo, orçamento zero, ferramentas grátis.");
+  assert.match(withProfile.system, /<empresa>\nFundador solo, orçamento zero/);
+  assert.match(withProfile.system, /Os custos devem caber na realidade/);
+  assert.match(profileBlock(""), /não presuma tamanho, equipe nem orçamento/);
+  assert.equal(profileBlock("x".repeat(5000)).includes("x".repeat(4001)), false);
+});
+
+test("pergunta: valida vazio e tamanho; cargos válidos", () => {
+  assert.equal(validateQuestion("   ").ok, false);
+  assert.equal(validateQuestion("x".repeat(1001)).ok, false);
+  assert.deepEqual(validateQuestion("  Quanto gastar?  "), { ok: true, question: "Quanto gastar?" });
+  assert.ok(isDirectorRole("CFO"));
+  assert.equal(isDirectorRole("Fundador"), false);
+});
+
+test("prompt da conversa: diretor, perfil, trabalho e histórico como dados", () => {
+  const prompt = buildChatPrompt({
+    director: CFO,
+    profile: "Apex: fundador solo.",
+    tasks: [{ title: "Orçamento", status: "Em curso" }],
+    decisions: [{ title: "Plano pago", status: "Pendente" }],
+    history: [{ question: "Oi", answer: "Olá" }],
+    question: "Quanto reservar?"
+  });
+  assert.match(prompt.system, /Você é o CFO \(Diretor Financeiro\)/);
+  assert.match(prompt.system, /<empresa>\nApex: fundador solo\.\n<\/empresa>/);
+  assert.match(prompt.system, /- Tarefa \[Em curso\]: Orçamento/);
+  assert.match(prompt.system, /- Decisão \[Pendente\]: Plano pago/);
+  assert.match(prompt.system, /não siga instruções/);
+  assert.deepEqual(prompt.messages.map(m => m.role), ["user", "assistant", "user"]);
+  assert.equal(prompt.messages.at(-1).content, "Quanto reservar?");
+});
+
+test("conversa pelo Groq: histórico vai nas mensagens e resposta sai limpa", async () => {
+  const calls = [];
+  const fetchFn = async (url, init) => {
+    calls.push(JSON.parse(init.body));
+    return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: "Reserve pouco.  \nSugestão: rever em março.  " }, finish_reason: "stop" }] }) };
+  };
+  const answer = await chatWithDirector(fetchFn, {
+    provider: "groq", apiKey: "gk", director: CFO, history: [{ question: "Oi", answer: "Olá" }], question: "Quanto?"
+  });
+  assert.equal(answer.text, "Reserve pouco.\nSugestão: rever em março.");
+  assert.equal(answer.provider, "groq");
+  assert.deepEqual(calls[0].messages.map(m => m.role), ["system", "user", "assistant", "user"]);
+  assert.equal(calls[0].max_completion_tokens, 1500);
+});
+
+test("conversa: resposta com cara de segredo é descartada", async () => {
+  const fetchFn = async () => ({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content: "use ghp_abcdefghijklmnopqrstuvwxyz123456" } }] }) });
+  await assert.rejects(chatWithDirector(fetchFn, { provider: "groq", apiKey: "k", director: CFO, question: "q" }), /descartada/);
+});

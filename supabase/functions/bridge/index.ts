@@ -8,6 +8,7 @@
 //   GROQ_MODEL               opcional, modelo do Groq (padrão em core.js)
 //   ANTHROPIC_API_KEY        chave da Claude API (usada quando não há chave do Groq)
 //   ANTHROPIC_MODEL          opcional, modelo do Claude (padrão em core.js)
+//   CHAT_DAILY_LIMIT         opcional, mensagens por organização em 24 h (padrão em core.js)
 // SUPABASE_URL e as chaves do projeto (SUPABASE_PUBLISHABLE_KEYS e
 // SUPABASE_SECRET_KEYS, ou as antigas SUPABASE_ANON_KEY e
 // SUPABASE_SERVICE_ROLE_KEY) já existem na Edge Function. A chave secreta só é
@@ -16,7 +17,10 @@
 // Implantar com verify_jwt = false: a sessão do usuário é verificada abaixo
 // (auth.getUser), como recomenda o Supabase para as chaves novas.
 import { createClient } from "npm:@supabase/supabase-js@2.109.0";
-import { chooseProvider, executeDecision, executePlan, planAuthorRole, publicError } from "./core.js";
+import {
+  CHAT_DEFAULT_DAILY_LIMIT, chatWithDirector, chooseProvider, executeDecision, executePlan,
+  isDirectorRole, planAuthorRole, publicError, validateQuestion
+} from "./core.js";
 
 const DEFAULT_REPO = "ricardodsf03/apex-virtual-group";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -37,6 +41,15 @@ function projectKey(dictionaryVar: string, legacyVar: string): string {
   return Deno.env.get(legacyVar) ?? "";
 }
 
+function aiProvider() {
+  return chooseProvider({
+    groqKey: (Deno.env.get("GROQ_API_KEY") ?? "").trim(),
+    groqModel: (Deno.env.get("GROQ_MODEL") ?? "").trim(),
+    anthropicKey: (Deno.env.get("ANTHROPIC_API_KEY") ?? "").trim(),
+    anthropicModel: (Deno.env.get("ANTHROPIC_MODEL") ?? "").trim()
+  });
+}
+
 function reply(status: number, body: Record<string, unknown>) {
   return new Response(JSON.stringify(body), {
     status,
@@ -51,15 +64,15 @@ Deno.serve(async request => {
   const authorization = request.headers.get("Authorization") ?? "";
   if (!authorization.startsWith("Bearer ")) return reply(401, { error: "Entre na sua conta." });
 
-  let decisionId = "";
-  let kind = "record";
+  let body: Record<string, unknown> = {};
   try {
-    const body = await request.json();
-    decisionId = String(body?.decision_id ?? "");
-    kind = String(body?.kind ?? "record");
+    body = await request.json();
   } catch {
     return reply(400, { error: "Pedido inválido." });
   }
+  if (body?.action === "chat") return handleChat(authorization, body);
+  const decisionId = String(body?.decision_id ?? "");
+  const kind = String(body?.kind ?? "record");
   if (!UUID.test(decisionId)) return reply(400, { error: "Decisão inválida." });
   if (kind !== "record" && kind !== "plan") return reply(400, { error: "Tipo de pedido inválido." });
 
@@ -142,12 +155,8 @@ Deno.serve(async request => {
         ...github,
         director,
         board: board ?? [],
-        ...chooseProvider({
-          groqKey: (Deno.env.get("GROQ_API_KEY") ?? "").trim(),
-          groqModel: (Deno.env.get("GROQ_MODEL") ?? "").trim(),
-          anthropicKey: (Deno.env.get("ANTHROPIC_API_KEY") ?? "").trim(),
-          anthropicModel: (Deno.env.get("ANTHROPIC_MODEL") ?? "").trim()
-        })
+        profile: await readProfile(asUser, decision.organization_id),
+        ...aiProvider()
       });
     } else {
       result = await executeDecision(github);
@@ -167,3 +176,97 @@ Deno.serve(async request => {
     return reply(502, { error: message });
   }
 });
+
+// ---------------------------------------------------------------------------
+// Perfil da empresa e conversa com um diretor
+// ---------------------------------------------------------------------------
+// deno-lint-ignore no-explicit-any
+async function readProfile(asUser: any, organizationId: string): Promise<string> {
+  const { data } = await asUser
+    .from("company_profiles")
+    .select("content")
+    .eq("organization_id", organizationId)
+    .maybeSingle();
+  return String(data?.content ?? "");
+}
+
+async function handleChat(authorization: string, body: Record<string, unknown>) {
+  const role = String(body?.role ?? "");
+  if (!isDirectorRole(role)) return reply(400, { error: "Diretor inválido." });
+  const checked = validateQuestion(body?.message);
+  if (!checked.ok) return reply(400, { error: checked.error });
+
+  const url = Deno.env.get("SUPABASE_URL")!;
+  const asUser = createClient(url, projectKey("SUPABASE_PUBLISHABLE_KEYS", "SUPABASE_ANON_KEY"), {
+    global: { headers: { Authorization: authorization } },
+    auth: { persistSession: false }
+  });
+  const { data: userData, error: userError } = await asUser.auth.getUser();
+  if (userError || !userData?.user) return reply(401, { error: "Sessão inválida. Entre de novo." });
+  const userId = userData.user.id;
+
+  // A organização da pessoa (RLS: só vê as suas).
+  const { data: member } = await asUser
+    .from("organization_members")
+    .select("organization_id")
+    .eq("user_id", userId)
+    .order("created_at", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  if (!member) return reply(403, { error: "Conta sem organização." });
+  const organizationId = member.organization_id;
+
+  // Limite diário por organização, para não estourar o plano gratuito.
+  const limit = Number(Deno.env.get("CHAT_DAILY_LIMIT") ?? "") || CHAT_DEFAULT_DAILY_LIMIT;
+  const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+  const { count } = await asUser
+    .from("agent_messages")
+    .select("id", { count: "exact", head: true })
+    .eq("organization_id", organizationId)
+    .gte("created_at", since);
+  if ((count ?? 0) >= limit) {
+    return reply(429, { error: `Limite de ${limit} mensagens em 24 horas atingido. Tente mais tarde.` });
+  }
+
+  const [boardResult, tasksResult, decisionsResult, historyResult, profile] = await Promise.all([
+    asUser.from("directors").select("role_code, name, description").eq("organization_id", organizationId),
+    asUser.from("tasks").select("title, status").eq("organization_id", organizationId).eq("owner_role", role)
+      .neq("status", "Concluída").order("created_at", { ascending: false }).limit(12),
+    asUser.from("decisions").select("title, status").eq("organization_id", organizationId).eq("proposed_by_role", role)
+      .order("created_at", { ascending: false }).limit(8),
+    asUser.from("agent_messages").select("question, answer").eq("organization_id", organizationId).eq("role_code", role)
+      .order("created_at", { ascending: false }).limit(6),
+    readProfile(asUser, organizationId)
+  ]);
+  const board = boardResult.data ?? [];
+  const director = board.find(item => item.role_code === role) ?? { role_code: role, name: role, description: "" };
+
+  try {
+    const answer = await chatWithDirector(fetch, {
+      ...aiProvider(),
+      director,
+      board,
+      profile,
+      tasks: tasksResult.data ?? [],
+      decisions: decisionsResult.data ?? [],
+      history: (historyResult.data ?? []).reverse(),
+      question: checked.question
+    });
+    const asServer = createClient(url, projectKey("SUPABASE_SECRET_KEYS", "SUPABASE_SERVICE_ROLE_KEY"), {
+      auth: { persistSession: false }
+    });
+    const { data: saved } = await asServer.from("agent_messages").insert({
+      organization_id: organizationId,
+      user_id: userId,
+      role_code: role,
+      question: checked.question,
+      answer: answer.text,
+      provider: answer.provider,
+      model: answer.model.slice(0, 80)
+    }).select("id, created_at").single();
+    return reply(200, { answer: answer.text, provider: answer.provider, id: saved?.id, created_at: saved?.created_at });
+  } catch (error) {
+    console.error("bridge chat:", error);
+    return reply(502, { error: publicError(error) });
+  }
+}

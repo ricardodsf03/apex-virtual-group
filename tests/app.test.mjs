@@ -12,7 +12,7 @@ test("arranque limpo cria estado inicial e grava-o", () => {
   assert.equal(state.projects.length, 2);
   assert.equal(state.tasks.length, 6);
   assert.equal(state.activities.length, 1);
-  assert.match(state.activities[0].message, /0\.9\.2/);
+  assert.match(state.activities[0].message, /0\.10\.0/);
   assert.equal(saved(app).tasks.length, 6);
 });
 
@@ -119,8 +119,8 @@ test("cabeçalho mostra o dia da semana atual e a versão", () => {
     .toLocaleDateString("pt-BR", { weekday: "long" })
     .toUpperCase();
   assert.equal(app.element("#todayLabel").textContent, `${weekday} · WORKSPACE`);
-  assert.equal(app.element("#appVersion").textContent, "v0.9.2");
-  assert.equal(app.element("#footerVersion").textContent, "v0.9.2");
+  assert.equal(app.element("#appVersion").textContent, "v0.10.0");
+  assert.equal(app.element("#footerVersion").textContent, "v0.10.0");
 });
 
 test("conselho mostra 6 diretores no painel e 9 na vista completa", () => {
@@ -255,4 +255,17 @@ test("vista do Escritório 3D existe e tem título", () => {
   assert.ok(app.run("views.includes('office')"));
   app.run("showView('office')");
   assert.equal(app.element("#pageTitle").textContent, "Escritório 3D");
+});
+
+test("sugestão do diretor vira tarefa e decisão pendente", () => {
+  const app = createApp();
+  app.run("window.apexAddTask('Rever orçamento', 'CFO')");
+  assert.equal(app.run("state.tasks[0].title"), "Rever orçamento");
+  assert.equal(app.run("state.tasks[0].owner"), "CFO");
+  assert.equal(app.run("state.tasks[0].status"), "Por iniciar");
+  app.run("window.apexAddDecision('Contratar plano', 'Porque sim e mais detalhes', 'CFO')");
+  assert.equal(app.run("state.decisions[0].status"), "Pendente");
+  assert.equal(app.run("state.decisions[0].proposer"), "CFO");
+  assert.equal(app.run("window.apexAddTask('   ', 'CFO')"), false);
+  assert.equal(saved(app).decisions.length, 1);
 });

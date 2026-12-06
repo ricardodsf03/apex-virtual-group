@@ -7,6 +7,7 @@ import { officeModel, officeSummary, MOOD_LABELS, ROOM, CORRIDOR } from "./offic
 
 const container = document.querySelector("#officeCanvas");
 const panel = document.querySelector("#officePanel");
+const info = document.querySelector("#officeInfo") ?? panel;
 const statusBox = document.querySelector("#officeStatus");
 
 let THREE = null;
@@ -461,8 +462,13 @@ function fly(toPos, toTarget) {
   flight = { fromPos: camera.position.clone(), toPos, fromTarget: controls.target.clone(), toTarget, t: 0 };
 }
 
+function announce(role) {
+  window.dispatchEvent(new CustomEvent("apex:office-room", { detail: { role } }));
+}
+
 function select(role) {
   selected = role;
+  announce(role);
   const room = rooms.get(role);
   if (!room) return;
   const center = new THREE.Vector3(room.data.x, 1.2, room.data.z);
@@ -475,19 +481,20 @@ function select(role) {
 
 function goHome() {
   selected = null;
+  announce(null);
   fly(new THREE.Vector3(...HOME.pos), new THREE.Vector3(...HOME.target));
   renderPanel();
 }
 
 function renderPanel() {
-  if (!panel) return;
+  if (!info) return;
   const room = selected && rooms.get(selected);
   if (!room) {
     const list = [...rooms.values()].map(({ data }) => `
       <button class="office-chip" data-office-room="${escapeHtml(data.role)}" style="--chip:${hex(data.color)}">
         <b>${escapeHtml(data.role)}</b><span>${escapeHtml(MOOD_LABELS[data.stats.mood])}</span>
       </button>`).join("");
-    panel.innerHTML = `
+    info.innerHTML = `
       <div class="eyebrow">ESCRITÓRIO</div>
       <h2>Toque numa sala</h2>
       <p class="muted">Arraste para girar, use dois dedos para aproximar. Cada sala mostra as tarefas e decisões do diretor.</p>
@@ -498,7 +505,7 @@ function renderPanel() {
   const s = data.stats;
   const tasks = s.topTasks.map(task => `<li><span class="tag">${escapeHtml(task.status)}</span> ${escapeHtml(task.title)}</li>`).join("")
     || "<li class='muted'>Sem tarefas abertas.</li>";
-  panel.innerHTML = `
+  info.innerHTML = `
     <div class="eyebrow" style="color:${hex(data.color)}">${escapeHtml(data.role)} · ${escapeHtml(MOOD_LABELS[s.mood])}</div>
     <h2>${escapeHtml(data.name)}</h2>
     <p class="muted">${escapeHtml(data.desc)}</p>

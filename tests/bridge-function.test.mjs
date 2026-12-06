@@ -55,16 +55,25 @@ function fakeSupabase(state) {
           : { data: { user: null }, error: { message: "bad" } } },
         from(table) {
           const filters = []; let op = "select"; let payload = null;
-          const rows = () => (state[table] ?? []).filter(r => filters.every(([k, v]) => r[k] === v));
+          const rows = () => (state[table] ?? []).filter(r => filters.every(([k, v, op]) => op === "neq" ? r[k] !== v : r[k] === v));
           const b = {
-            select() { return b; },
+            select(_cols, opts) { if (opts?.head) b.head = true; return b; },
             eq(k, v) { filters.push([k, v]); return b; },
+            neq(k, v) { filters.push([k, v, "neq"]); return b; },
+            gte() { return b; },
+            order() { return b; },
+            limit(n) { b.max = n; return b; },
             insert(p) { op = "insert"; payload = p; return b; },
             update(p) { op = "update"; payload = p; return b; },
             async maybeSingle() { return { data: rows()[0] ?? null, error: null }; },
             async single() {
               if (op === "insert") {
                 if (!isServer) return { data: null, error: { message: "rls" } };
+                if (table === "agent_messages") {
+                  const row = { id: `msg-${(state[table] ?? []).length + 1}`, created_at: "agora", ...payload };
+                  (state[table] ||= []).push(row);
+                  return { data: row, error: null };
+                }
                 if ((state[table] ?? []).some(r => r.decision_id === payload.decision_id && r.kind === payload.kind)) {
                   return { data: null, error: { message: "duplicate" } };
                 }
@@ -76,7 +85,9 @@ function fakeSupabase(state) {
             },
             then(resolve) {
               if (op === "update" && isServer) for (const r of rows()) Object.assign(r, payload);
-              return Promise.resolve({ data: op === "select" ? rows() : null, error: null }).then(resolve);
+              if (b.head) return Promise.resolve({ count: rows().length, data: null, error: null }).then(resolve);
+              const list = op === "select" ? rows().slice(0, b.max ?? undefined) : null;
+              return Promise.resolve({ data: list, error: null }).then(resolve);
             }
           };
           return b;
@@ -120,8 +131,11 @@ function fakeGitHub({ failOn = null } = {}) {
 const baseState = (status = "Aprovada", role = "owner") => ({
   decisions: [{ id: DECISION_ID, organization_id: ORG, title: "Contratar plano", rationale: "",
     proposed_by_role: "CFO", status, decision_note: "", decided_at: "2026-11-17T21:00:00Z" }],
-  organization_members: [{ organization_id: ORG, user_id: USER, role }],
+  organization_members: [{ organization_id: ORG, user_id: USER, role, created_at: "2026-01-01" }],
   directors: [{ organization_id: ORG, role_code: "CFO", name: "Diretor Financeiro", description: "Custos." }],
+  company_profiles: [{ organization_id: ORG, content: "Apex: fundador solo, orçamento zero." }],
+  tasks: [{ organization_id: ORG, owner_role: "CFO", title: "Orçamento", status: "Em curso" }],
+  agent_messages: [],
   bridge_runs: []
 });
 
@@ -236,4 +250,46 @@ test("com GROQ_API_KEY a função usa o Groq (grátis) em vez do Claude", async 
   assert.ok(!gh.some(c => c.path === "claude"));
   const groq = gh.find(c => c.path === "groq");
   assert.match(groq.body.messages[0].content, /CFO \(Diretor Financeiro\)/);
+});
+
+test("plano lê o perfil da empresa", async () => {
+  const state = baseState(); fakeSupabase(state); const gh = fakeGitHub();
+  await call(handler, { body: { decision_id: DECISION_ID, kind: "plan" } });
+  const claude = gh.find(c => c.path === "claude");
+  assert.match(claude.body.system, /<empresa>\nApex: fundador solo, orçamento zero\./);
+});
+
+test("conversa: responde, grava no histórico pelo servidor e respeita o limite diário", async () => {
+  const state = baseState(); fakeSupabase(state); const gh = fakeGitHub();
+  globalThis.__groqKey = "chave-groq";
+  const response = await call(handler, { body: { action: "chat", role: "CFO", message: "Quanto reservar?" } });
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.provider, "groq");
+  assert.equal(state.agent_messages.length, 1);
+  assert.equal(state.agent_messages[0].question, "Quanto reservar?");
+  assert.equal(state.agent_messages[0].user_id, USER);
+  const groq = gh.find(c => c.path === "groq");
+  assert.match(groq.body.messages[0].content, /Tarefa \[Em curso\]: Orçamento/);
+  assert.match(groq.body.messages[0].content, /fundador solo/);
+
+  // a segunda pergunta leva o histórico
+  await call(handler, { body: { action: "chat", role: "CFO", message: "E depois?" } });
+  const second = gh.filter(c => c.path === "groq").at(-1);
+  assert.deepEqual(second.body.messages.map(m => m.role), ["system", "user", "assistant", "user"]);
+
+  // limite diário
+  state.agent_messages.push(...Array.from({ length: 60 }, (_, i) => ({ id: `x${i}`, organization_id: ORG, role_code: "CEO", question: "q", answer: "a" })));
+  const blocked = await call(handler, { body: { action: "chat", role: "CFO", message: "Mais uma" } });
+  assert.equal(blocked.status, 429);
+  assert.match((await blocked.json()).error, /Limite de 60 mensagens/);
+  globalThis.__groqKey = undefined;
+});
+
+test("conversa: pedidos inválidos e sem sessão", async () => {
+  fakeSupabase(baseState()); const gh = fakeGitHub();
+  assert.equal((await call(handler, { body: { action: "chat", role: "XYZ", message: "oi" } })).status, 400);
+  assert.equal((await call(handler, { body: { action: "chat", role: "CFO", message: "   " } })).status, 400);
+  assert.equal((await call(handler, { auth: "Bearer falso", body: { action: "chat", role: "CFO", message: "oi" } })).status, 401);
+  assert.equal(gh.length, 0);
 });

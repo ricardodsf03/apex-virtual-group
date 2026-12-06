@@ -55,3 +55,22 @@ footer span span{float:none}
 .office-tasks{list-style:none;padding:0;margin:0;display:grid;gap:8px;font-size:12px}
 .office-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
 @media(max-width:1000px){.office-layout{grid-template-columns:1fr}.office-stage{height:62vh;min-height:380px}.office-panel{max-height:none;min-height:0}}
+.profile-card{margin-bottom:20px}.profile-card h2{margin:6px 0 6px}
+.profile-card textarea{width:100%;margin-top:12px;border:1px solid #344761;border-radius:12px;background:#0b1524;color:var(--text);padding:12px;font:inherit;font-size:13px;line-height:1.5;resize:vertical}
+.profile-actions{display:flex;align-items:center;gap:12px;margin-top:10px;flex-wrap:wrap}
+.profile-actions .primary-btn{margin-left:auto}
+.profile-status{font-size:12px;color:var(--muted)}.profile-status[data-kind=error]{color:#f2a9b6}.profile-status[data-kind=ok]{color:var(--green)}
+.office-chat{border-top:1px solid var(--line);margin-top:16px;padding-top:14px}
+.office-chat h3{margin:0 0 10px;font-size:13px}
+.chat-log{display:grid;gap:10px;max-height:340px;overflow:auto;padding-right:4px}
+.chat-msg{padding:10px 12px;border-radius:12px;font-size:12px;line-height:1.5;word-break:break-word}
+.chat-text{white-space:pre-wrap}
+.chat-msg.me{background:#203451;justify-self:end;max-width:88%}
+.chat-msg.director{background:#120a22;border:1px solid var(--chat,#3a2459);max-width:96%}
+.chat-msg small{display:block;color:var(--muted);font-size:10px;margin-bottom:4px}
+.chat-actions{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.chat-actions button{border:1px solid var(--line);background:#0b1524;color:var(--text);border-radius:8px;padding:5px 9px;font-size:11px}
+.chat-form{display:flex;gap:8px;margin-top:10px;align-items:flex-end}
+.chat-form textarea{flex:1;border:1px solid #344761;border-radius:10px;background:#0b1524;color:var(--text);padding:9px;font:inherit;font-size:12px;resize:none}
+.chat-note{font-size:10px;color:var(--muted);margin:8px 0 0}
+.chat-note[data-kind=error]{color:#f2a9b6}
