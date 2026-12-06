@@ -86,6 +86,7 @@ Numa decisão aprovada, **Pedir plano ao diretor** faz o diretor que propôs a d
 - O texto da decisão vai para o modelo marcado como dado (não como instrução). O plano passa pelo filtro de segredos antes de ir para o GitHub.
 - A auditoria (`bridge_runs`) distingue `record` (registro) de `plan` (plano): no máximo um de cada por decisão.
 - Provedor de IA (v0.9.1): se existir `GROQ_API_KEY`, os planos usam o **Groq** (plano gratuito, modelo `openai/gpt-oss-120b`, raciocínio baixo); senão, a **Claude API** (`ANTHROPIC_API_KEY`). Opcionais: `GROQ_MODEL` e `ANTHROPIC_MODEL`.
+- O texto do plano é limpo antes do commit (sem espaços no fim das linhas, que o CI recusa) (v0.9.2).
 - Erros do provedor aparecem com a explicação dele (por exemplo, falta de saldo ou limite de uso).
 - Limites do Groq grátis (referência; o valor exato está em console.groq.com › Limits): ~200 mil tokens/dia e ~8 mil/minuto. Um plano gasta ~2 mil tokens: dezenas por dia, ~3 por minuto.
 - O agente recebe a lista real dos 9 diretores da organização e só atribui responsáveis entre eles e o Fundador (v0.8.1).
