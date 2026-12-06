@@ -1,4 +1,4 @@
-const APP_VERSION = "0.9.2";
+const APP_VERSION = "0.10.0";
 const STORAGE_KEY = "apex.core.v02";
 const $ =(selector) => document.querySelector(selector);
 
@@ -83,6 +83,33 @@ function notify(name) {
 }
 
 window.apexGetState = () => state;
+
+// Usados pela conversa com os diretores: a sugestão vira tarefa ou decisão
+// pendente, sempre por ação do fundador.
+window.apexAddTask = (title, owner) => {
+  const text = String(title ?? "").trim().slice(0, 140);
+  if (!text) return false;
+  const now = new Date().toISOString();
+  state.tasks.unshift({ id: makeId(), title: text, owner, status: "Por iniciar", createdAt: now, updatedAt: now });
+  logActivity(owner, `Sugeriu a tarefa "${text}" (aceita pelo fundador).`, "task");
+  const ok = saveState();
+  renderAll();
+  return ok;
+};
+
+window.apexAddDecision = (title, rationale, proposer) => {
+  const text = String(title ?? "").trim().slice(0, 140);
+  if (!text) return false;
+  const now = new Date().toISOString();
+  state.decisions.unshift({
+    id: makeId(), title: text, rationale: String(rationale ?? "").trim().slice(0, 2000),
+    proposer, status: "Pendente", note: "", decidedAt: null, createdAt: now, updatedAt: now
+  });
+  logActivity(proposer, `Propôs a decisão "${text}".`, "decision");
+  const ok = saveState();
+  renderAll();
+  return ok;
+};
 
 // Registra uma atividade vinda de um módulo (ex.: Bridge), grava e redesenha.
 window.apexRecord = (actor, message, type = "action") => {

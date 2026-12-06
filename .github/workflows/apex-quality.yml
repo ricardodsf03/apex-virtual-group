@@ -39,6 +39,7 @@ jobs:
           node --check supabase-bridge.js
           node --check office-core.js
           node --check office3d.js
+          node --check supabase-agents.js
           node --check supabase/functions/bridge/core.js
 
       - name: Run unit tests

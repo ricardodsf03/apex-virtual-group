@@ -75,6 +75,22 @@ select pg_temp.expect_eq((select count(*) from public.bridge_runs where pr_numbe
 select pg_temp.expect_fail($$delete from public.bridge_runs$$, 'navegador não apaga execuções (sem permissão)');
 select pg_temp.expect_eq((select count(*) from public.bridge_runs), 2, 'execuções intactas');
 
+-- Perfil da empresa: dono escreve, membros leem
+insert into public.company_profiles (organization_id, content) values ('aaaaaaaa-0000-0000-0000-000000000001', 'Apex: fundador solo, orçamento zero.');
+update public.company_profiles set content = 'Apex: fundador solo.' where organization_id = 'aaaaaaaa-0000-0000-0000-000000000001';
+select pg_temp.expect_eq((select count(*) from public.company_profiles where content = 'Apex: fundador solo.'), 1, 'dono grava e atualiza o perfil');
+select pg_temp.expect_fail($$insert into public.company_profiles (organization_id, content) values ('aaaaaaaa-0000-0000-0000-000000000001', repeat('x', 4001))$$, 'perfil acima do limite é recusado');
+select pg_temp.expect_fail($$delete from public.company_profiles$$, 'perfil não pode ser apagado pelo navegador');
+
+-- Conversas: só o servidor escreve; membros leem
+select pg_temp.expect_fail($$insert into public.agent_messages (organization_id, user_id, role_code, question, answer) values ('aaaaaaaa-0000-0000-0000-000000000001', '11111111-1111-1111-1111-111111111111', 'CFO', 'q', 'a')$$, 'navegador não grava conversas');
+reset role;
+insert into public.agent_messages (organization_id, user_id, role_code, question, answer, provider) values ('aaaaaaaa-0000-0000-0000-000000000001', '11111111-1111-1111-1111-111111111111', 'CFO', 'Quanto gastar?', 'Nada por agora.', 'groq');
+select pg_temp.expect_fail($$insert into public.agent_messages (organization_id, user_id, role_code, question, answer) values ('aaaaaaaa-0000-0000-0000-000000000001', '11111111-1111-1111-1111-111111111111', 'XYZ', 'q', 'a')$$, 'cargo inválido na conversa');
+set role authenticated; select set_config('request.jwt.claim.sub', :'A', false);
+select pg_temp.expect_eq((select count(*) from public.agent_messages), 1, 'A lê as conversas da sua organização');
+select pg_temp.expect_fail($$update public.agent_messages set answer = 'outra'$$, 'navegador não altera conversas');
+
 -- Membro que não é dono: propõe, mas não decide
 reset role;
 insert into auth.users values ('33333333-3333-3333-3333-333333333333');
@@ -83,6 +99,9 @@ set role authenticated; select set_config('request.jwt.claim.sub', '33333333-333
 insert into public.decisions (organization_id, title, proposed_by_role) values ('aaaaaaaa-0000-0000-0000-000000000001', 'Proposta do membro', 'CTO');
 select pg_temp.expect_fail($$update public.decisions set status = 'Aprovada' where title = 'Proposta do membro'$$, 'membro que não é dono não aprova');
 select pg_temp.expect_fail($$insert into public.decisions (organization_id, title, status) values ('aaaaaaaa-0000-0000-0000-000000000001', 'Já aprovada', 'Aprovada')$$, 'membro não cria decisão já aprovada');
+select pg_temp.expect_eq((select count(*) from public.company_profiles), 1, 'membro lê o perfil da empresa');
+update public.company_profiles set content = 'invasão';
+select pg_temp.expect_eq((select count(*) from public.company_profiles where content = 'Apex: fundador solo.'), 1, 'membro que não é dono não altera o perfil');
 reset role; set role authenticated; select set_config('request.jwt.claim.sub', :'A', false);
 select pg_temp.expect_eq((select count(*) from public.decisions where title = 'Proposta do membro' and status = 'Pendente'), 1, 'proposta do membro continua pendente');
 delete from public.decisions where title = 'Proposta do membro';
@@ -95,6 +114,8 @@ select pg_temp.expect_eq((select count(*) from public.projects), 0, 'B não vê 
 select pg_temp.expect_eq((select count(*) from public.tasks), 0, 'B não vê tarefas de A');
 select pg_temp.expect_eq((select count(*) from public.decisions), 0, 'B não vê decisões de A');
 select pg_temp.expect_eq((select count(*) from public.bridge_runs), 0, 'B não vê execuções da Bridge de A');
+select pg_temp.expect_eq((select count(*) from public.company_profiles), 0, 'B não vê o perfil de A');
+select pg_temp.expect_eq((select count(*) from public.agent_messages), 0, 'B não vê as conversas de A');
 select pg_temp.expect_fail($$insert into public.decisions (organization_id, title) values ('aaaaaaaa-0000-0000-0000-000000000001','Intrusa')$$, 'B não escreve decisões na organização de A');
 select pg_temp.expect_eq((select count(*) from public.directors), 0, 'B não vê diretores de A');
 select pg_temp.expect_eq((select count(*) from public.activities), 0, 'B não vê atividade de A');
@@ -122,6 +143,8 @@ reset role; set role anon; select set_config('request.jwt.claim.sub', '', false)
 select pg_temp.expect_fail($$select * from public.tasks$$, 'anônimo não lê tarefas');
 select pg_temp.expect_fail($$select * from public.decisions$$, 'anônimo não lê decisões');
 select pg_temp.expect_fail($$select * from public.bridge_runs$$, 'anônimo não lê execuções da Bridge');
+select pg_temp.expect_fail($$select * from public.company_profiles$$, 'anônimo não lê o perfil');
+select pg_temp.expect_fail($$select * from public.agent_messages$$, 'anônimo não lê conversas');
 select pg_temp.expect_fail($$select * from public.organizations$$, 'anônimo não lê organizações');
 select pg_temp.expect_fail($$insert into public.tasks (organization_id, title, owner_role) values ('aaaaaaaa-0000-0000-0000-000000000001','x','CTO')$$, 'anônimo não escreve');
 reset role;
