@@ -1,4 +1,4 @@
-const APP_VERSION = "0.8.0";
+const APP_VERSION = "0.9.0";
 const STORAGE_KEY = "apex.core.v02";
 const $ =(selector) => document.querySelector(selector);
 
@@ -304,9 +304,10 @@ function renderAll() {
   renderDecisions();
   renderActivities();
   renderStats();
+  notify("apex:rendered");
 }
 
-const views = ["overview","board","projects","tasks","decisions","documents"];
+const views = ["overview","board","office","projects","tasks","decisions","documents"];
 
 function showView(view) {
   if (!views.includes(view)) return;
@@ -319,12 +320,16 @@ function showView(view) {
   $("#pageTitle").textContent = ({
     overview:"Visão geral",
     board:"Conselho de administração",
+    office:"Escritório 3D",
     projects:"Projetos",
     tasks:"Tarefas",
     decisions:"Decisões",
     documents:"Documentos"
   })[view];
   $("#sidebar").classList.remove("open");
+  if (typeof CustomEvent === "function") {
+    window.dispatchEvent?.(new CustomEvent("apex:view", { detail: { view } }));
+  }
 }
 
 document.querySelectorAll(".nav-item").forEach(button =>
@@ -467,6 +472,7 @@ $("#taskList").addEventListener("click", event => {
 });
 
 window.apexDecisionFilter = "Pendente";
+const MIN_RATIONALE = 20;
 
 const decisionDialog = $("#decisionDialog");
 
@@ -483,12 +489,17 @@ $("#saveDecisionBtn").addEventListener("click", event => {
     alert("Escreva o que precisa ser decidido.");
     return;
   }
+  const rationale = $("#decisionRationale").value.trim();
+  if (rationale.length < MIN_RATIONALE) {
+    alert(`Explique a decisão em pelo menos ${MIN_RATIONALE} caracteres: os diretores usam a justificativa para planejar.`);
+    return;
+  }
 
   const now = new Date().toISOString();
   const proposer = $("#decisionProposer").value || "Fundador";
   state.decisions.unshift({
     id:makeId(), title,
-    rationale:$("#decisionRationale").value.trim(),
+    rationale,
     proposer, status:"Pendente", note:"", decidedAt:null,
     createdAt:now, updatedAt:now
   });

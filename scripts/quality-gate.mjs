@@ -27,6 +27,12 @@ const supabaseBridge = read("supabase-bridge.js");
 const bridgeCore = read("supabase/functions/bridge/core.js");
 const bridgeFunction = read("supabase/functions/bridge/index.ts");
 const manifest = json("manifest.json");
+const office = read("office3d.js");
+
+// --- Escritório 3D --------------------------------------------------------
+pass("Escritório 3D: módulo presente e ligado no HTML", office.length > 0 && /office3d\.js/.test(html));
+pass("Escritório 3D: three.js local com licença", exists("vendor/three/three.module.min.js") && exists("vendor/three/LICENSE"));
+pass("Escritório 3D: three.js fora de CDN (importmap local)", /"three":"\.\/vendor\/three\/three\.module\.min\.js"/.test(html));
 
 // --- Arquivos base -------------------------------------------------------
 pass("app.js existe e não está vazio", app.length > 0);

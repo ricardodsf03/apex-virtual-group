@@ -22,12 +22,13 @@
       <nav>
         <button class="nav-item active" data-view="overview">◫ <span>Visão geral</span></button>
         <button class="nav-item" data-view="board">▦ <span>Conselho</span></button>
+        <button class="nav-item" data-view="office">⬢ <span>Escritório 3D</span></button>
         <button class="nav-item" data-view="projects">◇ <span>Projetos</span></button>
         <button class="nav-item" data-view="tasks">☷ <span>Tarefas</span></button>
         <button class="nav-item" data-view="decisions">✓ <span>Decisões</span></button>
         <button class="nav-item" data-view="documents">▤ <span>Documentos</span></button>
       </nav>
-      <div class="sidebar-bottom"><span class="status-dot"></span> Protótipo local <small id="appVersion">v0.8.0</small>
+      <div class="sidebar-bottom"><span class="status-dot"></span> Protótipo local <small id="appVersion">v0.9.0</small>
         <div class="supabase-status" id="supabaseStatus" data-state="checking">Supabase: verificando…</div>
         <div class="supabase-status" id="syncStatus" data-state="" hidden></div></div>
     </aside>
@@ -62,6 +63,13 @@
       </section>
 
       <section class="content hidden" id="boardView"><div class="welcome-row"><div><div class="eyebrow">ESTRUTURA ORGANIZACIONAL</div><h1>Conselho de administração</h1><p class="muted">Perfis e responsabilidades propostos para a primeira versão.</p></div></div><div class="agents-grid board-grid" id="allAgents"></div></section>
+      <section class="content hidden" id="officeView">
+        <div class="welcome-row"><div><div class="eyebrow">SEDE VIRTUAL</div><h1>Escritório 3D</h1><p class="muted">Os 9 diretores do conselho, cada um na sua sala, com as tarefas e decisões reais.</p></div></div>
+        <div class="office-layout">
+          <div class="office-stage" id="officeCanvas"><p class="office-status" id="officeStatus" hidden></p></div>
+          <aside class="panel office-panel" id="officePanel"></aside>
+        </div>
+      </section>
       <section class="content hidden" id="projectsView"><div class="welcome-row"><div><div class="eyebrow">PORTFÓLIO</div><h1>Projetos</h1><p class="muted">Salvos neste dispositivo. Os dois projetos iniciais são exemplos.</p></div><button class="primary-btn" id="newProjectBtn2">＋ Novo projeto</button></div><div id="allProjects" class="project-grid"></div></section>
       <section class="content hidden" id="tasksView">
         <div class="welcome-row">
@@ -90,7 +98,7 @@
         <div class="panel" id="decisionList"></div>
       </section>
       <section class="content hidden" id="documentsView"><div class="welcome-row"><div><div class="eyebrow">CONHECIMENTO</div><h1>Documentos</h1><p class="muted">Área reservada para relatórios, decisões e arquivos dos projetos.</p></div></div><div class="empty-state"><div class="empty-icon">▤</div><h2>Biblioteca preparada</h2><p>Na próxima fase conectaremos armazenamento, pesquisa e histórico de versões.</p></div></section>
-      <footer>APEX VIRTUAL GROUP <span>Protótipo de interface · <span id="footerVersion">v0.8.0</span> · Não executa agentes reais</span></footer>
+      <footer>APEX VIRTUAL GROUP <span>Protótipo de interface · <span id="footerVersion">v0.9.0</span> · Não executa agentes reais</span></footer>
     </main>
   </div>
   <dialog id="projectDialog"><form method="dialog" id="projectForm"><div class="dialog-head"><div><div class="eyebrow">NOVO REGISTRO</div><h2>Criar projeto</h2></div><button class="icon-btn" value="cancel" aria-label="Fechar">×</button></div><label for="projectName">Nome do projeto</label><input id="projectName" maxlength="80" required placeholder="Ex.: Plataforma de mobilidade"><label for="projectDescription">Objetivo</label><textarea id="projectDescription" rows="3" placeholder="O que você pretende desenvolver?"></textarea><div class="dialog-actions"><button class="secondary-btn" value="cancel">Cancelar</button><button class="primary-btn" id="saveProjectBtn" value="default">Criar projeto</button></div></form></dialog>
@@ -124,8 +132,8 @@
       </div>
       <label for="decisionTitle">O que precisa ser decidido</label>
       <input id="decisionTitle" maxlength="140" required placeholder="Ex.: Contratar o plano pago do Supabase">
-      <label for="decisionRationale">Justificativa</label>
-      <textarea id="decisionRationale" rows="3" maxlength="2000" placeholder="Por que esta decisão é necessária?"></textarea>
+      <label for="decisionRationale">Justificativa (obrigatória)</label>
+      <textarea id="decisionRationale" rows="3" maxlength="2000" required minlength="20" placeholder="Por que esta decisão é necessária? O que se espera, prazo e orçamento, se houver."></textarea>
       <label for="decisionProposer">Proposta por</label>
       <select id="decisionProposer">
         <option>Fundador</option><option>CEO</option><option>CFO</option><option>COO</option>
@@ -171,12 +179,14 @@
       </div>
     </form>
   </dialog>
+  <script type="importmap">{"imports":{"three":"./vendor/three/three.module.min.js"}}</script>
   <script src="app.js"></script>
   <script src="supabase-config.js"></script>
   <script type="module" src="supabase-client.js"></script>
   <script type="module" src="supabase-auth.js"></script>
   <script type="module" src="supabase-sync.js"></script>
   <script type="module" src="supabase-bridge.js"></script>
+  <script type="module" src="office3d.js"></script>
   <script>if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('service-worker.js').catch(()=>{}));</script>
 </body>
 </html>
