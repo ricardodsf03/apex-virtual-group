@@ -410,7 +410,14 @@ export function callModel(fetchFn, { provider = "claude", ...options }) {
 }
 
 export function planRecord(decision, director, markdown, { model = DEFAULT_MODEL, truncated = false } = {}) {
-  const body = String(markdown).replace(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n```\s*$/i, "$1").trim();
+  // Tira o bloco ``` em volta e os espaços no fim das linhas (o Markdown usa
+  // dois espaços para quebrar linha, mas o CI recusa espaços no fim da linha).
+  const body = String(markdown)
+    .replace(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n```\s*$/i, "$1")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[ \t]+$/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
   const lines = [
     `# Plano: ${String(decision.title).replace(/\s+/g, " ").trim()}`,
     "",
