@@ -80,3 +80,73 @@ export function officeSummary(state) {
     projects: (state?.projects ?? []).length
   };
 }
+
+// ---------------------------------------------------------------------------
+// Estado ao vivo (v0.12.0): o que cada diretor está fazendo agora.
+// Fontes: execuções da Bridge (window.apexBridgeRuns), estado dos PRs no
+// GitHub (window.apexPrStates), radar do CMO e conversa aberta com um diretor.
+// ---------------------------------------------------------------------------
+export const DIRECTOR_ROLES = ["CEO", "CFO", "COO", "CTO", "CLO", "CMO", "CCO", "CSO", "CRO"];
+
+const BUSY_TEXT = {
+  tool: "construindo a ferramenta…",
+  plan: "escrevendo o plano…",
+  record: "registrando a decisão…",
+  radar: "lendo as tendências…",
+  chat: "respondendo você…"
+};
+const BUSY_PRIORITY = { tool: 0, plan: 1, record: 2, radar: 3, chat: 4 };
+
+// Quem faz o trabalho de cada tipo de execução da Bridge.
+export function runOwner(kind, decision) {
+  if (kind === "tool") return "CTO";
+  const proposer = decision?.proposer;
+  return DIRECTOR_ROLES.includes(proposer) ? proposer : "CEO";
+}
+
+// Lê dono, repositório e número de um link de PR do GitHub (ou null).
+export function parsePrUrl(url) {
+  const match = String(url ?? "").match(/^https:\/\/github\.com\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100})\/pull\/(\d{1,7})(?:[/?#].*)?$/);
+  return match ? { owner: match[1], repo: match[2], number: Number(match[3]) } : null;
+}
+
+export function liveActivity({ decisions = [], runs = {}, prStates = {}, radarRunning = false, chatRole = null } = {}) {
+  const byRole = Object.fromEntries(DIRECTOR_ROLES.map(role => [role, { busy: null, busyKind: null, merges: [] }]));
+  const setBusy = (role, kind) => {
+    const slot = byRole[role];
+    if (!slot) return;
+    if (slot.busyKind === null || BUSY_PRIORITY[kind] < BUSY_PRIORITY[slot.busyKind]) {
+      slot.busyKind = kind;
+      slot.busy = BUSY_TEXT[kind];
+    }
+  };
+  const byId = new Map(decisions.map(item => [item.id, item]));
+  for (const run of Object.values(runs ?? {})) {
+    const kind = ["tool", "plan", "record"].includes(run?.kind) ? run.kind : "record";
+    const decision = byId.get(run?.decision_id);
+    const role = runOwner(kind, decision);
+    if (run?.status === "running") setBusy(role, kind);
+    // Só avisa de merge quando o GitHub confirmou que o PR continua aberto.
+    if (run?.status === "opened" && prStates[run.pr_number] === "open" && parsePrUrl(run.pr_url)) {
+      byRole[role].merges.push({ number: run.pr_number, url: run.pr_url, title: decision?.title ?? "", kind });
+    }
+  }
+  if (radarRunning) setBusy("CMO", "radar");
+  if (chatRole) setBusy(chatRole, "chat");
+  for (const slot of Object.values(byRole)) slot.merges.sort((a, b) => b.number - a.number);
+  const roles = Object.values(byRole);
+  return {
+    byRole,
+    summary: {
+      busy: roles.filter(slot => slot.busy).length,
+      merges: roles.reduce((total, slot) => total + slot.merges.length, 0)
+    }
+  };
+}
+
+export function liveSummaryText(summary) {
+  const parts = [];
+  if (summary.busy) parts.push(summary.busy === 1 ? "1 diretor trabalhando" : `${summary.busy} diretores trabalhando`);
+  if (summary.merges) parts.push(summary.merges === 1 ? "1 PR espera você" : `${summary.merges} PRs esperam você`);
+  return parts.length ? `AO VIVO · ${parts.join(" · ")}` : "AO VIVO · todos livres";
+}

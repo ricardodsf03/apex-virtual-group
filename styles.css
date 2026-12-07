@@ -76,3 +76,9 @@ footer span span{float:none}
 .chat-note[data-kind=error]{color:#f2a9b6}
 .decision-head-actions{display:flex;gap:9px;flex-wrap:wrap;justify-content:flex-end}
 .radar-status{margin:0 0 14px}.radar-status[data-kind="error"]{color:#f2a9b6}.radar-status[data-kind="ok"]{color:var(--green)}
+.office-live{position:absolute;top:14px;left:14px;z-index:2;padding:6px 12px;border-radius:999px;background:rgba(10,6,24,.82);border:1px solid #6f6390;color:#cdbdf2;font-size:12px;font-weight:700;pointer-events:none}
+.office-live::before{content:"● "}.office-live[data-kind="busy"]{color:#41e2a6;border-color:#41e2a6}.office-live[data-kind="merge"]{color:#ff8a98;border-color:#ff5a6e}
+.office-badge{margin-left:6px;padding:1px 6px;border-radius:8px;font-size:10px;font-style:normal;color:#fff;vertical-align:middle}
+.office-badge.merge{background:#ff3b3b}.office-badge.busy{background:#3a6df0}
+.office-now{margin-top:12px;padding:10px 12px;border:1px solid #3a2459;border-radius:12px;background:#120a22}
+.office-now h3{margin:0 0 6px}.office-busy{margin:0;color:#8fc0ff;font-weight:700}.office-merge{margin:6px 0 4px;color:#ff8a98;font-weight:700}
