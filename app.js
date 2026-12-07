@@ -1,4 +1,4 @@
-const APP_VERSION = "0.10.0";
+const APP_VERSION = "0.11.0";
 const STORAGE_KEY = "apex.core.v02";
 const $ =(selector) => document.querySelector(selector);
 
@@ -229,35 +229,47 @@ function renderTasks() {
 }
 
 // Estado da Bridge para uma decisão aprovada (só com sessão iniciada).
-// Dois pedidos possíveis: "record" (registro da decisão) e "plan" (plano
-// escrito com IA pelo diretor que propôs; se foi o Fundador, o CEO).
+// Pedidos possíveis: "record" (registro da decisão), "plan" (plano escrito com
+// IA pelo diretor que propôs; se foi o Fundador, o CEO) e, nas decisões
+// "Ferramenta: ...", "tool" (o CTO constrói a página da ferramenta).
 const DIRECTOR_ROLES = agents.map(agent => agent.role);
+const TOOL_PREFIX = "ferramenta:";
 
 function planAuthor(item) {
   return DIRECTOR_ROLES.includes(item.proposer) ? item.proposer : "CEO";
 }
 
+function isToolDecision(item) {
+  return String(item.title ?? "").trim().toLowerCase().startsWith(TOOL_PREFIX);
+}
+
+const BRIDGE_TEXT = {
+  record: { label: () => "Registro", running: "enviando para a Bridge…", button: () => "Registrar no repositório", css: "approve" },
+  plan: { label: item => `Plano do ${planAuthor(item)}`, running: "o diretor está escrevendo (até 1 minuto)…", button: item => `Pedir plano ao ${planAuthor(item)}`, css: "secondary" },
+  tool: { label: () => "Ferramenta do CTO", running: "o CTO está construindo e testando (até 2 minutos)…", button: () => "Construir ferramenta (CTO)", css: "approve" }
+};
+
 function bridgeLine(item, kind) {
   const run = (window.apexBridgeRuns || {})[`${item.id}:${kind}`];
   const id = escapeHtml(item.id);
-  const label = kind === "plan" ? `Plano do ${escapeHtml(planAuthor(item))}` : "Registro";
+  const text = BRIDGE_TEXT[kind];
+  const label = escapeHtml(text.label(item));
   if (run?.status === "opened" && run.pr_url) {
     return `<small>${label}: <a href="${escapeHtml(run.pr_url)}" target="_blank" rel="noopener noreferrer">Draft PR #${escapeHtml(run.pr_number)}</a></small>`;
   }
   if (run?.status === "running") {
-    return `<small>${label}: ${kind === "plan" ? "o diretor está escrevendo (até 1 minuto)…" : "enviando para a Bridge…"}</small>`;
+    return `<small>${label}: ${text.running}</small>`;
   }
   const failed = run?.status === "failed"
     ? `<small class="bridge-error">${label}: ${escapeHtml(run.error || "falhou")}</small>` : "";
-  const text = run
-    ? "Tentar de novo"
-    : (kind === "plan" ? `Pedir plano ao ${escapeHtml(planAuthor(item))}` : "Registrar no repositório");
-  return { failed, button: `<button class="${kind === "plan" ? "secondary" : "approve"}" data-decision-bridge="${id}" data-bridge-kind="${kind}">${text}</button>` };
+  const caption = run ? "Tentar de novo" : escapeHtml(text.button(item));
+  return { failed, button: `<button class="${text.css}" data-decision-bridge="${id}" data-bridge-kind="${kind}">${caption}</button>` };
 }
 
 function bridgeArea(item) {
   if (item.status !== "Aprovada" || !window.apexOrganizationId) return "";
-  const parts = ["record", "plan"].map(kind => bridgeLine(item, kind));
+  const kinds = isToolDecision(item) ? ["tool", "record"] : ["record", "plan"];
+  const parts = kinds.map(kind => bridgeLine(item, kind));
   const lines = parts.map(part => typeof part === "string" ? part : part.failed).filter(Boolean).join("\n      ");
   const buttons = parts.filter(part => typeof part !== "string").map(part => part.button).join("");
   return `${lines}${buttons ? `

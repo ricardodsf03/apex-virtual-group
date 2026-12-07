@@ -12,7 +12,7 @@ test("arranque limpo cria estado inicial e grava-o", () => {
   assert.equal(state.projects.length, 2);
   assert.equal(state.tasks.length, 6);
   assert.equal(state.activities.length, 1);
-  assert.match(state.activities[0].message, /0\.10\.0/);
+  assert.match(state.activities[0].message, /0\.11\.0/);
   assert.equal(saved(app).tasks.length, 6);
 });
 
@@ -119,8 +119,8 @@ test("cabeçalho mostra o dia da semana atual e a versão", () => {
     .toLocaleDateString("pt-BR", { weekday: "long" })
     .toUpperCase();
   assert.equal(app.element("#todayLabel").textContent, `${weekday} · WORKSPACE`);
-  assert.equal(app.element("#appVersion").textContent, "v0.10.0");
-  assert.equal(app.element("#footerVersion").textContent, "v0.10.0");
+  assert.equal(app.element("#appVersion").textContent, "v0.11.0");
+  assert.equal(app.element("#footerVersion").textContent, "v0.11.0");
 });
 
 test("conselho mostra 6 diretores no painel e 9 na vista completa", () => {
@@ -230,6 +230,26 @@ test("Bridge: decisão do Fundador pede o plano ao CEO", () => {
   app.fire("#decisionList", "click", { target: { dataset: { decisionApprove: id } } });
   app.run("window.apexOrganizationId = 'org'; window.apexDecisionFilter = 'Aprovada'; renderDecisions();");
   assert.ok(app.element("#decisionList").innerHTML.includes("Pedir plano ao CEO"));
+});
+
+test("Bridge: decisão \"Ferramenta:\" aprovada mostra Construir ferramenta, sem plano", () => {
+  const app = createApp();
+  app.run(`window.apexAddDecision("Ferramenta: Calculadora de IRS", "Problema: estimar o reembolso de IRS.", "CMO")`);
+  const id = app.run("state.decisions[0].id");
+  assert.equal(app.run("state.decisions[0].proposer"), "CMO");
+  app.fire("#decisionList", "click", { target: { dataset: { decisionApprove: id } } });
+  app.run("window.apexOrganizationId = 'org'; window.apexDecisionFilter = 'Aprovada'; renderDecisions();");
+  let html = app.element("#decisionList").innerHTML;
+  assert.ok(html.includes(`data-decision-bridge="${id}" data-bridge-kind="tool">Construir ferramenta (CTO)`));
+  assert.ok(html.includes(`data-bridge-kind="record"`));
+  assert.ok(!html.includes(`data-bridge-kind="plan"`));
+
+  app.run(`window.apexBridgeRuns = { "${id}:tool": { status: "running" } }; renderDecisions();`);
+  assert.ok(app.element("#decisionList").innerHTML.includes("Ferramenta do CTO: o CTO está construindo"));
+  app.run(`window.apexBridgeRuns = { "${id}:tool": { status: "failed", error: "Reprovada no controle de qualidade: x." } }; renderDecisions();`);
+  html = app.element("#decisionList").innerHTML;
+  assert.ok(html.includes("Reprovada no controle de qualidade"));
+  assert.ok(html.includes(`data-bridge-kind="tool">Tentar de novo`));
 });
 
 test("Bridge: decisão pendente nunca mostra o botão", () => {

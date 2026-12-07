@@ -164,6 +164,21 @@ pass(
   ![app, html, css, sw, supabaseConfig, supabaseClient, supabaseAuth, authCore, syncCore, supabaseSync, supabaseBridge, supabaseAgents, bridgeCore, bridgeFunction].some(text => secretPattern.test(text))
 );
 
+// --- Fábrica de ferramentas -------------------------------------------------
+// Cada ferramenta em ferramentas/<nome>/index.html passa pelo mesmo controle
+// de qualidade que a Bridge aplica antes de abrir o Draft PR.
+const { validateTool } = await import("../supabase/functions/bridge/core.js");
+const toolDirs = exists("ferramentas")
+  ? fs.readdirSync("ferramentas").filter(name => fs.existsSync(`ferramentas/${name}/index.html`))
+  : [];
+for (const name of toolDirs) {
+  const problems = validateTool(read(`ferramentas/${name}/index.html`));
+  pass(`Ferramenta "${name}" aprovada no controle de qualidade`, problems.length === 0, problems.join("; "));
+}
+pass("Ferramentas: nomes de pasta seguros", toolDirs.every(name => /^[a-z0-9][a-z0-9-]*$/.test(name)));
+pass("Ferramentas: publicação no Pages configurada", exists(".github/workflows/apex-tools-pages.yml") && exists("scripts/build-tools-site.mjs"));
+pass("Ferramentas: o Pages publica só a pasta das ferramentas", /build-tools-site\.mjs _site/.test(read(".github/workflows/apex-tools-pages.yml")) && /path:\s*_site/.test(read(".github/workflows/apex-tools-pages.yml")));
+
 // --- Resultado ------------------------------------------------------------
 console.log("\n===== APEX QUALITY GATE =====");
 for (const check of checks) {

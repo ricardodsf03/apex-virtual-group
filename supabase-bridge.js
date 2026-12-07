@@ -1,7 +1,9 @@
 // Botões da Bridge nas decisões aprovadas (módulo ES): "Registrar no
-// repositório" (kind "record") e "Pedir plano ao diretor" (kind "plan", com IA).
-// Chama a Edge Function "bridge", que abre um Draft PR no GitHub. Só funciona
-// com sessão iniciada; no modo local os botões não aparecem.
+// repositório" (kind "record"), "Pedir plano ao diretor" (kind "plan", com IA)
+// e, nas decisões "Ferramenta: ...", "Construir ferramenta" (kind "tool").
+// Também o Radar de tendências: o CMO propõe ferramentas como decisões
+// pendentes. Chama a Edge Function "bridge", que abre Draft PRs no GitHub.
+// Só funciona com sessão iniciada; no modo local os botões não aparecem.
 
 let client = null;
 let organizationId = null;
@@ -39,9 +41,12 @@ async function errorMessage(error) {
 async function send(decisionId, kind) {
   const decision = window.apexGetState?.().decisions.find(item => item.id === decisionId);
   if (!decision || decision.status !== "Aprovada") return;
-  const question = kind === "plan"
-    ? `Pedir um plano com IA para "${decision.title}"? O diretor escreve o plano e a Bridge abre um Draft PR.`
-    : `Registrar a decisão "${decision.title}" no repositório? A Bridge vai abrir um Draft PR.`;
+  const questions = {
+    plan: `Pedir um plano com IA para "${decision.title}"? O diretor escreve o plano e a Bridge abre um Draft PR.`,
+    tool: `Construir "${decision.title}"? O CTO gera a página, o controle de qualidade testa e a Bridge abre um Draft PR. Até 3 por dia.`,
+    record: `Registrar a decisão "${decision.title}" no repositório? A Bridge vai abrir um Draft PR.`
+  };
+  const question = questions[kind] ?? questions.record;
   if (!confirm(question)) return;
 
   const key = `${decisionId}:${kind}`;
@@ -57,7 +62,7 @@ async function send(decisionId, kind) {
     } else {
       runs[key] = { decision_id: decisionId, kind, status: "opened", pr_url: data.pr_url, pr_number: data.pr_number };
       if (!data.repeated) {
-        const what = kind === "plan" ? "o plano" : "o registro";
+        const what = { plan: "o plano", tool: "a ferramenta" }[kind] ?? "o registro";
         window.apexRecord?.("Bridge", `Abriu o Draft PR #${data.pr_number} com ${what} da decisão "${decision.title}".`, "bridge");
       }
     }
@@ -70,17 +75,69 @@ async function send(decisionId, kind) {
 
 document.querySelector("#decisionList")?.addEventListener("click", event => {
   const id = event.target?.dataset?.decisionBridge;
-  const kind = event.target?.dataset?.bridgeKind === "plan" ? "plan" : "record";
+  const requested = event.target?.dataset?.bridgeKind;
+  const kind = ["plan", "tool"].includes(requested) ? requested : "record";
   if (id && client && organizationId) send(id, kind);
 });
+
+// ---------------------------------------------------------------------------
+// Radar de tendências: o CMO lê o Google Trends e propõe até 3 ferramentas,
+// que entram como decisões pendentes. Nada é construído sem a sua aprovação.
+// ---------------------------------------------------------------------------
+const radarBtn = document.querySelector("#radarBtn");
+const radarStatus = document.querySelector("#radarStatus");
+
+function setRadar(text, kind = "") {
+  if (!radarStatus) return;
+  radarStatus.hidden = !text;
+  radarStatus.textContent = text;
+  radarStatus.dataset.kind = kind;
+}
+
+function updateRadarButton() {
+  if (radarBtn) radarBtn.hidden = !(client && organizationId);
+  if (!(client && organizationId)) setRadar("");
+}
+
+async function runRadar() {
+  if (!client || !organizationId || radarBtn.disabled) return;
+  if (!confirm("Rodar o radar? O CMO lê as tendências de hoje (Portugal e Brasil) e propõe até 3 ferramentas como decisões pendentes.")) return;
+  radarBtn.disabled = true;
+  setRadar("O CMO está lendo as tendências (até 1 minuto)…");
+  try {
+    const { data, error } = await client.functions.invoke("bridge", { body: { action: "radar" } });
+    if (error) return setRadar(await errorMessage(error), "error");
+    const known = new Set((window.apexGetState?.().decisions ?? []).map(item => item.title.trim().toLowerCase()));
+    let added = 0;
+    for (const idea of data.ideas ?? []) {
+      if (known.has(String(idea.title).trim().toLowerCase())) continue;
+      if (window.apexAddDecision?.(idea.title, idea.rationale, "CMO")) added++;
+    }
+    if (added) {
+      window.apexSyncNow?.();
+      setRadar(`O CMO leu ${data.trends} tendências e propôs ${added} ferramenta(s). Aprove só as que fazem sentido em Pendentes.`, "ok");
+    } else {
+      setRadar(`O CMO leu ${data.trends} tendências e não achou nenhuma ideia boa o bastante hoje. Isso é normal: tente amanhã.`);
+    }
+  } catch (error) {
+    console.error("Apex: falha no radar.", error);
+    setRadar("Não foi possível falar com a Bridge. Tente de novo.", "error");
+  } finally {
+    radarBtn.disabled = false;
+  }
+}
+
+radarBtn?.addEventListener("click", runRadar);
 
 window.addEventListener("apex:organization-ready", event => {
   client = window.apexSupabase?.client ?? null;
   organizationId = event.detail?.organizationId ?? null;
+  updateRadarButton();
   loadRuns();
 });
 
 window.addEventListener("apex:signed-out", () => {
   organizationId = null;
+  updateRadarButton();
   loadRuns();
 });

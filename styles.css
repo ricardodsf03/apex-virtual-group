@@ -74,3 +74,5 @@ footer span span{float:none}
 .chat-form textarea{flex:1;border:1px solid #344761;border-radius:10px;background:#0b1524;color:var(--text);padding:9px;font:inherit;font-size:12px;resize:none}
 .chat-note{font-size:10px;color:var(--muted);margin:8px 0 0}
 .chat-note[data-kind=error]{color:#f2a9b6}
+.decision-head-actions{display:flex;gap:9px;flex-wrap:wrap;justify-content:flex-end}
+.radar-status{margin:0 0 14px}.radar-status[data-kind="error"]{color:#f2a9b6}.radar-status[data-kind="ok"]{color:var(--green)}

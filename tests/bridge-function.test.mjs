@@ -8,6 +8,7 @@ import path from "node:path";
 import module from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { generateKeyPairSync } from "node:crypto";
+import { goodTool } from "./tool-fixture.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PEM = generateKeyPairSync("rsa", { modulusLength: 2048 })
@@ -84,6 +85,11 @@ function fakeSupabase(state) {
               return { data: rows()[0] ?? null, error: null };
             },
             then(resolve) {
+              if (op === "insert") {
+                if (!isServer) return Promise.resolve({ data: null, error: { message: "rls" } }).then(resolve);
+                (state[table] ||= []).push({ id: `row-${(state[table] ?? []).length + 1}`, ...payload });
+                return Promise.resolve({ data: null, error: null }).then(resolve);
+              }
               if (op === "update" && isServer) for (const r of rows()) Object.assign(r, payload);
               if (b.head) return Promise.resolve({ count: rows().length, data: null, error: null }).then(resolve);
               const list = op === "select" ? rows().slice(0, b.max ?? undefined) : null;
@@ -103,9 +109,14 @@ function fakeSupabase(state) {
 function fakeGitHub({ failOn = null } = {}) {
   const calls = [];
   globalThis.fetch = async (url, init) => {
+    if (String(url).startsWith("https://trends.google.com/")) {
+      calls.push({ method: "GET", path: "trends", url });
+      return { ok: true, status: 200, text: async () => "<rss><channel><item><title>IRS 2027</title><ht:approx_traffic>50 000+</ht:approx_traffic></item></channel></rss>" };
+    }
     if (url === "https://api.groq.com/openai/v1/chat/completions") {
       calls.push({ method: "POST", path: "groq", body: JSON.parse(init.body) });
-      return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: "## Objetivo\n\nGrátis." }, finish_reason: "stop" }] }) };
+      const content = globalThis.__groqContent ?? "## Objetivo\n\nGrátis.";
+      return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content }, finish_reason: "stop" }] }) };
     }
     if (url === "https://api.anthropic.com/v1/messages") {
       calls.push({ method: "POST", path: "claude", body: JSON.parse(init.body) });
@@ -136,7 +147,8 @@ const baseState = (status = "Aprovada", role = "owner") => ({
   company_profiles: [{ organization_id: ORG, content: "Apex: fundador solo, orçamento zero." }],
   tasks: [{ organization_id: ORG, owner_role: "CFO", title: "Orçamento", status: "Em curso" }],
   agent_messages: [],
-  bridge_runs: []
+  bridge_runs: [],
+  radar_runs: []
 });
 
 const call = (handler, { auth = "Bearer valido", body = { decision_id: DECISION_ID }, method = "POST" } = {}) =>
@@ -291,5 +303,91 @@ test("conversa: pedidos inválidos e sem sessão", async () => {
   assert.equal((await call(handler, { body: { action: "chat", role: "XYZ", message: "oi" } })).status, 400);
   assert.equal((await call(handler, { body: { action: "chat", role: "CFO", message: "   " } })).status, 400);
   assert.equal((await call(handler, { auth: "Bearer falso", body: { action: "chat", role: "CFO", message: "oi" } })).status, 401);
+  assert.equal(gh.length, 0);
+});
+
+// ---------------------------------------------------------------------------
+// Fábrica de ferramentas (v0.11.0)
+// ---------------------------------------------------------------------------
+const toolState = (status = "Aprovada") => {
+  const state = baseState(status);
+  state.decisions[0].title = "Ferramenta: Calculadora de dias úteis";
+  state.decisions[0].proposed_by_role = "CMO";
+  state.directors.push({ organization_id: ORG, role_code: "CTO", name: "Diretor de Tecnologia", description: "Código." });
+  return state;
+};
+
+test("ferramenta: o CTO constrói, passa no controle de qualidade e abre Draft PR", async () => {
+  const state = toolState(); fakeSupabase(state); const gh = fakeGitHub();
+  globalThis.__groqKey = "chave-groq";
+  globalThis.__groqContent = "```html\n" + goodTool() + "\n```";
+  const response = await call(handler, { body: { decision_id: DECISION_ID, kind: "tool" } });
+  const body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.equal(body.kind, "tool");
+  assert.equal(state.bridge_runs[0].kind, "tool");
+  assert.equal(state.bridge_runs[0].status, "opened");
+  const groq = gh.find(c => c.path === "groq");
+  assert.match(groq.body.messages[0].content, /CTO \(Diretor de Tecnologia\)/);
+  const tree = gh.find(c => c.path.endsWith("/git/trees"));
+  assert.equal(tree.body.tree[0].path, "ferramentas/calculadora-de-dias-uteis/index.html");
+  globalThis.__groqKey = undefined; globalThis.__groqContent = undefined;
+});
+
+test("ferramenta reprovada: auditoria registra o motivo e nada vai ao GitHub", async () => {
+  const state = toolState(); fakeSupabase(state); const gh = fakeGitHub();
+  globalThis.__groqKey = "chave-groq";
+  globalThis.__groqContent = "```html\n" + goodTool({ extraHead: '<script src="https://x.com/a.js"></script>\n' }) + "\n```";
+  const response = await call(handler, { body: { decision_id: DECISION_ID, kind: "tool" } });
+  assert.equal(response.status, 502);
+  assert.match((await response.json()).error, /controle de qualidade/);
+  assert.equal(state.bridge_runs[0].status, "failed");
+  assert.match(state.bridge_runs[0].error, /script externo/);
+  assert.ok(!gh.some(c => String(c.path).startsWith("/")));
+  globalThis.__groqKey = undefined; globalThis.__groqContent = undefined;
+});
+
+test("ferramenta: decisão comum é recusada e o limite diário é respeitado", async () => {
+  const plain = baseState(); fakeSupabase(plain); let gh = fakeGitHub();
+  const refused = await call(handler, { body: { decision_id: DECISION_ID, kind: "tool" } });
+  assert.equal(refused.status, 409);
+  assert.equal(gh.length, 0);
+
+  const state = toolState(); fakeSupabase(state); gh = fakeGitHub();
+  state.bridge_runs.push(...["a", "b", "c"].map(id => ({ id, organization_id: ORG, decision_id: `outra-${id}`, kind: "tool", status: "opened" })));
+  const blocked = await call(handler, { body: { decision_id: DECISION_ID, kind: "tool" } });
+  assert.equal(blocked.status, 429);
+  assert.match((await blocked.json()).error, /Limite de 3 ferramentas/);
+  assert.equal(gh.length, 0);
+});
+
+test("radar: o dono recebe ideias, a execução fica auditada e há limite diário", async () => {
+  const state = baseState(); fakeSupabase(state); const gh = fakeGitHub();
+  globalThis.__groqKey = "chave-groq";
+  globalThis.__groqContent = JSON.stringify({ ideias: [{ titulo: "Simulador de IRS", tendencia: "IRS 2027", problema: "Estimar o reembolso de IRS.", publico: "Portugal" }] });
+  const response = await call(handler, { body: { action: "radar" } });
+  const body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.equal(body.trends, 1);
+  assert.equal(body.ideas[0].title, "Ferramenta: Simulador de IRS");
+  assert.equal(state.radar_runs.length, 1);
+  assert.equal(state.radar_runs[0].status, "ok");
+  assert.equal(state.radar_runs[0].requested_by, USER);
+  assert.equal(gh.filter(c => c.path === "trends").length, 2, "Portugal e Brasil");
+  assert.equal(gh.filter(c => c.path === "groq").length, 1, "uma única chamada ao modelo");
+  assert.match(gh.find(c => c.path === "groq").body.messages[1].content, /Contratar plano/, "decisões existentes vão para evitar repetição");
+
+  await call(handler, { body: { action: "radar" } });
+  const blocked = await call(handler, { body: { action: "radar" } });
+  assert.equal(blocked.status, 429);
+  assert.equal(state.radar_runs.length, 2);
+  globalThis.__groqKey = undefined; globalThis.__groqContent = undefined;
+});
+
+test("radar: membro que não é dono e sessão inválida são recusados", async () => {
+  fakeSupabase(baseState("Aprovada", "member")); let gh = fakeGitHub();
+  assert.equal((await call(handler, { body: { action: "radar" } })).status, 403);
+  fakeSupabase(baseState()); gh = fakeGitHub();
+  assert.equal((await call(handler, { auth: "Bearer falso", body: { action: "radar" } })).status, 401);
   assert.equal(gh.length, 0);
 });
