@@ -1,0 +1,54 @@
+name: Publicar ferramentas (GitHub Pages)
+
+# Publica só a pasta ferramentas/ (com catálogo, sitemap e robots.txt).
+# O painel da Apex nunca vai para o Pages.
+# Para funcionar: Settings > Pages > Build and deployment > Source: GitHub Actions.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ferramentas/**"
+      - "scripts/build-tools-site.mjs"
+      - ".github/workflows/apex-tools-pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Montar e publicar
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Montar o site (só ferramentas aprovadas no controle de qualidade)
+        run: node scripts/build-tools-site.mjs _site
+
+      - name: Configurar o Pages
+        uses: actions/configure-pages@v5
+
+      - name: Enviar o site
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Publicar
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,6 +1,6 @@
 # Apex Virtual Group
 
-Protótipo responsivo do centro de comando da Apex Virtual Group, pensado para iPadOS e computadores. Versão atual: **0.9.0** ("Apex Core").
+Protótipo responsivo do centro de comando da Apex Virtual Group, pensado para iPadOS e computadores. Versão atual: **0.11.0** ("Apex Core").
 
 ## O que já existe
 - Dashboard responsivo com cinco vistas: Visão geral, Conselho, Projetos, Tarefas e Documentos.
@@ -107,6 +107,23 @@ Vista **Escritório 3D**: a sede virtual da Apex, com os 9 diretores do conselho
 - Histórico e auditoria em `agent_messages` (o navegador só lê; quem grava é a função). Limite de **60 mensagens por 24 h** por organização (`CHAT_DAILY_LIMIT`).
 - Usa o mesmo provedor dos planos (Groq grátis, ou Claude). Uma mensagem gasta ~2 mil tokens.
 
+## Fábrica de ferramentas (v0.11.0)
+A Apex transforma assuntos em alta em **ferramentas web gratuitas** (calculadoras, geradores, conversores, checklists) publicadas no GitHub Pages. Você só aprova; o resto é dos agentes.
+
+1. **Radar (CMO):** em Decisões, **📡 Radar de tendências**. A função lê o Google Trends de Portugal e do Brasil (RSS, sem IA e sem custo) e faz **uma** chamada ao modelo para escolher até 3 ideias boas. Cada uma vira uma decisão pendente `Ferramenta: ...` com problema, público, porquê e tendência. Se nada servir, o CMO não propõe nada.
+2. **Aprovação (você):** aprove só as que fazem sentido.
+3. **Construção (CTO):** numa decisão de ferramenta aprovada, **Construir ferramenta (CTO)**. O CTO gera uma página HTML única; um **controle de qualidade automático** a testa antes de chegar ao GitHub; se passar, a Bridge abre um Draft PR em `ferramentas/<nome>/index.html`.
+4. **Merge (você):** teste a página e faça o merge. O workflow `apex-tools-pages.yml` publica só a pasta `ferramentas/` (com catálogo, `sitemap.xml` e `robots.txt`). O painel da Apex nunca é publicado.
+
+**Controle de qualidade** (`validateTool` em `core.js`, o mesmo no servidor, no CI e na publicação): arquivo único com `lang="pt-BR"`, título, meta description e viewport; campos para o usuário e lógica real em JavaScript; nada externo (scripts, CSS, fontes, imagens, links), sem rede, cookies, `eval`, iframes nem formulários para fora; sem texto de exemplo nem segredos; entre 2 e 40 KB. A Bridge ainda acrescenta uma **CSP** que bloqueia no navegador qualquer coisa externa e um aviso de que a página foi feita com IA.
+
+**Limites para o Groq gratuito:** radar até 2 vezes por dia (`RADAR_DAILY_LIMIT`), ferramentas até 3 por dia (`TOOL_DAILY_LIMIT`), sem novas tentativas automáticas. Um radar gasta ~3 mil tokens; uma ferramenta, ~7 mil (cabe no limite de ~8 mil por minuto). Regiões do radar: `RADAR_GEOS` (padrão `PT,BR`).
+
+**Para ligar (uma vez):**
+- Aplicar a migração `20261207000000_tool_factory.sql` e implantar de novo a função `bridge`.
+- GitHub: Settings › Pages › Build and deployment › Source: **GitHub Actions**. O site fica em `https://ricardodsf03.github.io/apex-virtual-group/`.
+- Anúncios e afiliados **não** estão incluídos: só depois de haver visitas, e com a sua aprovação.
+
 ## Cargos
 | Código | Cargo |
 | --- | --- |
@@ -136,6 +153,8 @@ index.html, styles.css, app.js   interface e lógica
 supabase-config.js, supabase-client.js   conexão com o Supabase
 supabase-auth.js, auth-core.js           login (interface) e lógica testável (organização, diretores)
 supabase/migrations, supabase/tests      esquema SQL com RLS e testes
+ferramentas/                     ferramentas publicadas no GitHub Pages (uma pasta por ferramenta)
+scripts/build-tools-site.mjs     monta o site das ferramentas (catálogo, sitemap)
 manifest.json, service-worker.js, icons/   PWA
 tests/                           testes (DOM simulado, sem dependências)
 scripts/quality-gate.mjs         verificações estáticas

@@ -41,12 +41,16 @@ jobs:
           node --check office3d.js
           node --check supabase-agents.js
           node --check supabase/functions/bridge/core.js
+          node --check scripts/build-tools-site.mjs
 
       - name: Run unit tests
         run: node --test tests/*.test.mjs
 
       - name: Run Apex Quality Gate
         run: node scripts/quality-gate.mjs
+
+      - name: Montar o site das ferramentas (teste, sem publicar)
+        run: node scripts/build-tools-site.mjs "$RUNNER_TEMP/site"
 
       - name: Check patch formatting
         run: git diff --check HEAD~1 HEAD

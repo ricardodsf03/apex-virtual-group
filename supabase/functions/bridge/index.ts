@@ -9,6 +9,9 @@
 //   ANTHROPIC_API_KEY        chave da Claude API (usada quando não há chave do Groq)
 //   ANTHROPIC_MODEL          opcional, modelo do Claude (padrão em core.js)
 //   CHAT_DAILY_LIMIT         opcional, mensagens por organização em 24 h (padrão em core.js)
+//   TOOL_DAILY_LIMIT         opcional, ferramentas construídas por organização em 24 h
+//   RADAR_DAILY_LIMIT        opcional, execuções do radar por organização em 24 h
+//   RADAR_GEOS               opcional, regiões do Google Trends separadas por vírgula (padrão PT,BR)
 // SUPABASE_URL e as chaves do projeto (SUPABASE_PUBLISHABLE_KEYS e
 // SUPABASE_SECRET_KEYS, ou as antigas SUPABASE_ANON_KEY e
 // SUPABASE_SERVICE_ROLE_KEY) já existem na Edge Function. A chave secreta só é
@@ -18,8 +21,9 @@
 // (auth.getUser), como recomenda o Supabase para as chaves novas.
 import { createClient } from "npm:@supabase/supabase-js@2.109.0";
 import {
-  CHAT_DEFAULT_DAILY_LIMIT, chatWithDirector, chooseProvider, executeDecision, executePlan,
-  isDirectorRole, planAuthorRole, publicError, validateQuestion
+  CHAT_DEFAULT_DAILY_LIMIT, RADAR_DEFAULT_DAILY_LIMIT, RADAR_DEFAULT_GEOS, TOOL_DEFAULT_DAILY_LIMIT,
+  chatWithDirector, chooseProvider, executeDecision, executePlan, executeTool, isDirectorRole,
+  isToolDecision, planAuthorRole, publicError, runRadar, validateQuestion
 } from "./core.js";
 
 const DEFAULT_REPO = "ricardodsf03/apex-virtual-group";
@@ -71,10 +75,11 @@ Deno.serve(async request => {
     return reply(400, { error: "Pedido inválido." });
   }
   if (body?.action === "chat") return handleChat(authorization, body);
+  if (body?.action === "radar") return handleRadar(authorization);
   const decisionId = String(body?.decision_id ?? "");
   const kind = String(body?.kind ?? "record");
   if (!UUID.test(decisionId)) return reply(400, { error: "Decisão inválida." });
-  if (kind !== "record" && kind !== "plan") return reply(400, { error: "Tipo de pedido inválido." });
+  if (!["record", "plan", "tool"].includes(kind)) return reply(400, { error: "Tipo de pedido inválido." });
 
   const url = Deno.env.get("SUPABASE_URL")!;
   // Cliente com a sessão do usuário: a RLS decide o que ele pode ver.
@@ -94,6 +99,9 @@ Deno.serve(async request => {
   if (decisionError) return reply(500, { error: "Não foi possível ler a decisão." });
   if (!decision) return reply(404, { error: "Decisão não encontrada. Espere a sincronização e tente de novo." });
   if (decision.status !== "Aprovada") return reply(409, { error: "Só decisões aprovadas podem ir para o repositório." });
+  if (kind === "tool" && !isToolDecision(decision)) {
+    return reply(409, { error: "Só decisões com título \"Ferramenta: ...\" podem ser construídas." });
+  }
 
   const { data: isOwner } = await asUser
     .from("organization_members")
@@ -118,6 +126,20 @@ Deno.serve(async request => {
     return reply(200, { status: "opened", kind, pr_url: existing.pr_url, pr_number: existing.pr_number, repeated: true });
   }
   if (existing?.status === "running") return reply(409, { error: "Esta decisão já está sendo enviada." });
+
+  // Ferramentas gastam mais tokens: limite diário por organização.
+  if (kind === "tool") {
+    const limit = Number(Deno.env.get("TOOL_DAILY_LIMIT") ?? "") || TOOL_DEFAULT_DAILY_LIMIT;
+    const { count } = await asServer
+      .from("bridge_runs")
+      .select("id", { count: "exact", head: true })
+      .eq("organization_id", decision.organization_id)
+      .eq("kind", "tool")
+      .gte("updated_at", new Date(Date.now() - 24 * 3600 * 1000).toISOString());
+    if ((count ?? 0) >= limit) {
+      return reply(429, { error: `Limite de ${limit} ferramentas em 24 horas atingido. Tente amanhã.` });
+    }
+  }
 
   let runId = existing?.id;
   if (runId) {
@@ -155,6 +177,19 @@ Deno.serve(async request => {
         ...github,
         director,
         board: board ?? [],
+        profile: await readProfile(asUser, decision.organization_id),
+        ...aiProvider()
+      });
+    } else if (kind === "tool") {
+      const { data: cto } = await asUser
+        .from("directors")
+        .select("role_code, name, description")
+        .eq("organization_id", decision.organization_id)
+        .eq("role_code", "CTO")
+        .maybeSingle();
+      result = await executeTool({
+        ...github,
+        director: cto ?? undefined,
         profile: await readProfile(asUser, decision.organization_id),
         ...aiProvider()
       });
@@ -268,5 +303,81 @@ async function handleChat(authorization: string, body: Record<string, unknown>) 
   } catch (error) {
     console.error("bridge chat:", error);
     return reply(502, { error: publicError(error) });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Radar de tendências: o CMO propõe ferramentas (só o dono pode pedir)
+// ---------------------------------------------------------------------------
+async function handleRadar(authorization: string) {
+  const url = Deno.env.get("SUPABASE_URL")!;
+  const asUser = createClient(url, projectKey("SUPABASE_PUBLISHABLE_KEYS", "SUPABASE_ANON_KEY"), {
+    global: { headers: { Authorization: authorization } },
+    auth: { persistSession: false }
+  });
+  const { data: userData, error: userError } = await asUser.auth.getUser();
+  if (userError || !userData?.user) return reply(401, { error: "Sessão inválida. Entre de novo." });
+  const userId = userData.user.id;
+
+  const { data: member } = await asUser
+    .from("organization_members")
+    .select("organization_id")
+    .eq("user_id", userId)
+    .eq("role", "owner")
+    .order("created_at", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  if (!member) return reply(403, { error: "Só o dono da organização pode rodar o radar." });
+  const organizationId = member.organization_id;
+
+  const asServer = createClient(url, projectKey("SUPABASE_SECRET_KEYS", "SUPABASE_SERVICE_ROLE_KEY"), {
+    auth: { persistSession: false }
+  });
+  const limit = Number(Deno.env.get("RADAR_DAILY_LIMIT") ?? "") || RADAR_DEFAULT_DAILY_LIMIT;
+  const { count } = await asServer
+    .from("radar_runs")
+    .select("id", { count: "exact", head: true })
+    .eq("organization_id", organizationId)
+    .gte("created_at", new Date(Date.now() - 24 * 3600 * 1000).toISOString());
+  if ((count ?? 0) >= limit) {
+    return reply(429, { error: `O radar já rodou ${limit} vezes nas últimas 24 horas. Tente amanhã.` });
+  }
+
+  const [decisionsResult, profile] = await Promise.all([
+    asUser.from("decisions").select("title").eq("organization_id", organizationId)
+      .order("created_at", { ascending: false }).limit(60),
+    readProfile(asUser, organizationId)
+  ]);
+  const existingTitles = (decisionsResult.data ?? []).map(item => String(item.title));
+  const geos = (Deno.env.get("RADAR_GEOS") ?? "").split(",").map(item => item.trim()).filter(item => /^[A-Za-z]{2}$/.test(item));
+
+  try {
+    const result = await runRadar({
+      fetchFn: fetch,
+      geos: geos.length ? geos : RADAR_DEFAULT_GEOS,
+      ...aiProvider(),
+      profile,
+      existingTitles
+    });
+    await asServer.from("radar_runs").insert({
+      organization_id: organizationId,
+      requested_by: userId,
+      status: "ok",
+      trends_count: result.trends,
+      ideas: result.ideas,
+      provider: result.provider,
+      model: result.model.slice(0, 80)
+    });
+    return reply(200, { trends: result.trends, ideas: result.ideas });
+  } catch (error) {
+    console.error("bridge radar:", error);
+    const message = publicError(error);
+    await asServer.from("radar_runs").insert({
+      organization_id: organizationId,
+      requested_by: userId,
+      status: "failed",
+      error: message.slice(0, 300)
+    });
+    return reply(502, { error: message });
   }
 }

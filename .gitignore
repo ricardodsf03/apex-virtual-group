@@ -6,3 +6,4 @@ node_modules/
 private-key*
 *.backup-*
 .DS_Store
+_site/

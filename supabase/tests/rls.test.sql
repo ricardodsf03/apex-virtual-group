@@ -91,6 +91,18 @@ set role authenticated; select set_config('request.jwt.claim.sub', :'A', false);
 select pg_temp.expect_eq((select count(*) from public.agent_messages), 1, 'A lê as conversas da sua organização');
 select pg_temp.expect_fail($$update public.agent_messages set answer = 'outra'$$, 'navegador não altera conversas');
 
+-- Fábrica de ferramentas: execução 'tool' e radar (só o servidor grava)
+reset role;
+insert into public.bridge_runs (organization_id, decision_id, requested_by, kind, status) select 'aaaaaaaa-0000-0000-0000-000000000001', id, '11111111-1111-1111-1111-111111111111', 'tool', 'failed' from public.decisions where title = 'Decisão A';
+insert into public.radar_runs (organization_id, requested_by, status, trends_count, ideas) values ('aaaaaaaa-0000-0000-0000-000000000001', '11111111-1111-1111-1111-111111111111', 'ok', 12, '[{"title":"Ferramenta: Teste"}]');
+select pg_temp.expect_fail($$insert into public.radar_runs (organization_id, requested_by, status, ideas) values ('aaaaaaaa-0000-0000-0000-000000000001', '11111111-1111-1111-1111-111111111111', 'ok', '{}')$$, 'ideias do radar têm de ser uma lista');
+select pg_temp.expect_fail($$insert into public.radar_runs (organization_id, requested_by, status) values ('aaaaaaaa-0000-0000-0000-000000000001', '11111111-1111-1111-1111-111111111111', 'talvez')$$, 'estado do radar inválido');
+set role authenticated; select set_config('request.jwt.claim.sub', :'A', false);
+select pg_temp.expect_eq((select count(*) from public.bridge_runs where kind = 'tool'), 1, 'A lê a execução de ferramenta');
+select pg_temp.expect_eq((select count(*) from public.radar_runs), 1, 'A lê as execuções do radar');
+select pg_temp.expect_fail($$insert into public.radar_runs (organization_id, requested_by, status) values ('aaaaaaaa-0000-0000-0000-000000000001', '11111111-1111-1111-1111-111111111111', 'ok')$$, 'navegador não grava execuções do radar');
+select pg_temp.expect_fail($$delete from public.radar_runs$$, 'navegador não apaga execuções do radar');
+
 -- Membro que não é dono: propõe, mas não decide
 reset role;
 insert into auth.users values ('33333333-3333-3333-3333-333333333333');
@@ -116,6 +128,7 @@ select pg_temp.expect_eq((select count(*) from public.decisions), 0, 'B não vê
 select pg_temp.expect_eq((select count(*) from public.bridge_runs), 0, 'B não vê execuções da Bridge de A');
 select pg_temp.expect_eq((select count(*) from public.company_profiles), 0, 'B não vê o perfil de A');
 select pg_temp.expect_eq((select count(*) from public.agent_messages), 0, 'B não vê as conversas de A');
+select pg_temp.expect_eq((select count(*) from public.radar_runs), 0, 'B não vê o radar de A');
 select pg_temp.expect_fail($$insert into public.decisions (organization_id, title) values ('aaaaaaaa-0000-0000-0000-000000000001','Intrusa')$$, 'B não escreve decisões na organização de A');
 select pg_temp.expect_eq((select count(*) from public.directors), 0, 'B não vê diretores de A');
 select pg_temp.expect_eq((select count(*) from public.activities), 0, 'B não vê atividade de A');
@@ -145,6 +158,7 @@ select pg_temp.expect_fail($$select * from public.decisions$$, 'anônimo não l�
 select pg_temp.expect_fail($$select * from public.bridge_runs$$, 'anônimo não lê execuções da Bridge');
 select pg_temp.expect_fail($$select * from public.company_profiles$$, 'anônimo não lê o perfil');
 select pg_temp.expect_fail($$select * from public.agent_messages$$, 'anônimo não lê conversas');
+select pg_temp.expect_fail($$select * from public.radar_runs$$, 'anônimo não lê o radar');
 select pg_temp.expect_fail($$select * from public.organizations$$, 'anônimo não lê organizações');
 select pg_temp.expect_fail($$insert into public.tasks (organization_id, title, owner_role) values ('aaaaaaaa-0000-0000-0000-000000000001','x','CTO')$$, 'anônimo não escreve');
 reset role;
