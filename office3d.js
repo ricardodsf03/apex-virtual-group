@@ -3,7 +3,11 @@
 // fica no fundo, com o telão do conselho. As salas mostram as tarefas e as
 // decisões reais do app. three.js (r170) é carregado da cópia local em
 // vendor/three só quando a vista é aberta pela primeira vez.
-import { officeModel, officeSummary, MOOD_LABELS, ROOM, CORRIDOR } from "./office-core.js";
+// Estado ao vivo (v0.12.0): balão em cima de quem está gerando com IA, alerta
+// "!" quando um PR espera o seu merge e diretores livres andando pela sala.
+import {
+  officeModel, officeSummary, MOOD_LABELS, ROOM, CORRIDOR, liveActivity, liveSummaryText
+} from "./office-core.js";
 
 const container = document.querySelector("#officeCanvas");
 const panel = document.querySelector("#officePanel");
@@ -20,6 +24,8 @@ let started = false;
 let failed = false;
 let selected = null;
 let flight = null;          // { fromPos, toPos, fromTarget, toTarget, t }
+let live = liveActivity();  // o que cada diretor está fazendo agora
+let liveBox = null;         // selo "AO VIVO" por cima da cena
 
 const HOME = { pos: [0, 17, -18], target: [0, 0, 14] };
 const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -172,6 +178,73 @@ function drawSummary(summary) {
   };
 }
 
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+// Balão do diretor: o que ele está fazendo ou o PR que espera o seu merge.
+function drawBubble(text, color) {
+  return (ctx, w, h) => {
+    if (!text) return;
+    ctx.font = "700 44px 'DM Sans', sans-serif";
+    const bw = Math.min(w - 24, ctx.measureText(text).width + 64);
+    const x = (w - bw) / 2;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 22;
+    ctx.fillStyle = "#f5f0ff";
+    roundRect(ctx, x, 14, bw, 88, 26);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(w / 2 - 14, 100);
+    ctx.lineTo(w / 2 + 14, 100);
+    ctx.lineTo(w / 2, 122);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.fillStyle = "#1a1030";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(clip(text, 30), w / 2, 60);
+  };
+}
+
+function drawAlert(ctx, w, h) {
+  ctx.shadowColor = "#ff3b3b";
+  ctx.shadowBlur = 26;
+  ctx.fillStyle = "#ff3b3b";
+  ctx.beginPath();
+  ctx.arc(w / 2, h / 2, w / 2 - 22, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "800 96px 'DM Sans', sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("!", w / 2, h / 2 + 4);
+}
+
+// Texto e cor do balão de um diretor, a partir do estado ao vivo.
+function bubbleFor(role, color) {
+  const slot = live.byRole[role];
+  if (!slot) return { text: "", color };
+  if (slot.busy) return { text: slot.busy, color };
+  if (slot.merges.length) {
+    const text = slot.merges.length === 1 ? `PR #${slot.merges[0].number} espera o seu merge` : `${slot.merges.length} PRs esperam o seu merge`;
+    return { text, color: "#ff3b3b" };
+  }
+  return { text: "", color };
+}
+
 // ---------------------------------------------------------------------------
 // Construção da cena
 // ---------------------------------------------------------------------------
@@ -216,7 +289,7 @@ function makeAvatar(color) {
   const armR = armL.clone();
   armR.position.x = 0.3;
   avatar.add(body, head, hair, legs, armL, armR);
-  avatar.userData = { head, armL, armR, body };
+  avatar.userData = { head, armL, armR, body, hair, legs, walking: false };
   return avatar;
 }
 
@@ -287,7 +360,24 @@ function buildRoom(data) {
   const avatar = makeAvatar(data.color);
   avatar.position.set(0, 0, deskZ + 0.85);
   avatar.rotation.y = Math.PI; // de frente para o monitor (costas para a porta)
+  avatar.userData.seat = { z: deskZ + 0.85, walkZ: deskZ + 2.6 };
   station.add(avatar);
+
+  // Balão e alerta do estado ao vivo, sempre visíveis por cima da cena.
+  const bubbleTexture = canvasTexture(1024, 128, drawBubble("", hex(data.color)));
+  // sizeAttenuation: false = mesmo tamanho na tela, de perto ou de longe.
+  const bubble = new THREE.Sprite(new THREE.SpriteMaterial({ map: bubbleTexture, depthTest: false, transparent: true, toneMapped: false, sizeAttenuation: false }));
+  bubble.scale.set(0.36, 0.045, 1);
+  bubble.position.set(0, 2.55, deskZ + 0.85);
+  bubble.renderOrder = 10;
+  bubble.visible = false;
+  station.add(bubble);
+  const alert = new THREE.Sprite(new THREE.SpriteMaterial({ map: canvasTexture(128, 128, drawAlert), depthTest: false, transparent: true, toneMapped: false, sizeAttenuation: false }));
+  alert.scale.set(0.04, 0.04, 1);
+  alert.position.set(0.9, 1.9, deskZ + 0.85);
+  alert.renderOrder = 11;
+  alert.visible = false;
+  station.add(alert);
 
   // Anel no chão: pulsa em vermelho quando há decisão à espera do fundador.
   const ring = new THREE.Mesh(
@@ -333,7 +423,10 @@ function buildRoom(data) {
   }
 
   scene.add(group);
-  rooms.set(data.role, { data, group, screen: screenTexture, avatar, light, ring, neon, hit, sign });
+  rooms.set(data.role, {
+    data, group, screen: screenTexture, avatar, light, ring, neon, hit, sign,
+    bubble, bubbleTexture, bubbleText: "", alert
+  });
 }
 
 function buildCorridor() {
@@ -415,6 +508,10 @@ function init() {
     if (hit) select(hit.object.userData.role);
   });
 
+  liveBox = document.createElement("div");
+  liveBox.className = "office-live";
+  container.appendChild(liveBox);
+
   new ResizeObserver(resize).observe(container);
   refresh();
   renderPanel();
@@ -432,9 +529,38 @@ function resize() {
 // ---------------------------------------------------------------------------
 // Dados, seleção e animação
 // ---------------------------------------------------------------------------
+function computeLive(state) {
+  return liveActivity({
+    decisions: state.decisions ?? [],
+    runs: window.apexBridgeRuns ?? {},
+    prStates: window.apexPrStates ?? {},
+    radarRunning: Boolean(window.apexRadarRunning),
+    chatRole: window.apexChatRole ?? null
+  });
+}
+
+function refreshLive(state = window.apexGetState?.() ?? {}) {
+  if (!scene) return;
+  live = computeLive(state);
+  for (const [role, room] of rooms) {
+    const { text, color } = bubbleFor(role, hex(room.data.color));
+    if (text !== room.bubbleText) {
+      room.bubbleText = text;
+      redraw(room.bubbleTexture, drawBubble(text, color));
+    }
+    room.bubble.visible = Boolean(text);
+    room.alert.visible = live.byRole[role]?.merges.length > 0;
+  }
+  if (liveBox) {
+    liveBox.textContent = liveSummaryText(live.summary);
+    liveBox.dataset.kind = live.summary.merges ? "merge" : live.summary.busy ? "busy" : "idle";
+  }
+}
+
 function refresh() {
   if (!scene) return;
   const state = window.apexGetState?.() ?? {};
+  refreshLive(state);
   for (const data of officeModel(state, window.APEX_AGENTS ?? [])) {
     const room = rooms.get(data.role);
     if (!room) continue;
@@ -490,10 +616,15 @@ function renderPanel() {
   if (!info) return;
   const room = selected && rooms.get(selected);
   if (!room) {
-    const list = [...rooms.values()].map(({ data }) => `
+    const list = [...rooms.values()].map(({ data }) => {
+      const slot = live.byRole[data.role] ?? { busy: null, merges: [] };
+      const badge = slot.merges.length ? `<i class="office-badge merge">PR</i>` : slot.busy ? `<i class="office-badge busy">IA</i>` : "";
+      const status = slot.busy ? slot.busy : MOOD_LABELS[data.stats.mood];
+      return `
       <button class="office-chip" data-office-room="${escapeHtml(data.role)}" style="--chip:${hex(data.color)}">
-        <b>${escapeHtml(data.role)}</b><span>${escapeHtml(MOOD_LABELS[data.stats.mood])}</span>
-      </button>`).join("");
+        <b>${escapeHtml(data.role)}${badge}</b><span>${escapeHtml(status)}</span>
+      </button>`;
+    }).join("");
     info.innerHTML = `
       <div class="eyebrow">ESCRITÓRIO</div>
       <h2>Toque numa sala</h2>
@@ -503,6 +634,14 @@ function renderPanel() {
   }
   const { data } = room;
   const s = data.stats;
+  const slot = live.byRole[data.role] ?? { busy: null, merges: [] };
+  const merges = slot.merges.map(item => `<li><a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">PR #${escapeHtml(item.number)}</a> ${escapeHtml(clip(item.title, 60))}</li>`).join("");
+  const now = slot.busy || merges ? `
+    <div class="office-now">
+      <h3>Agora</h3>
+      ${slot.busy ? `<p class="office-busy">⌨ ${escapeHtml(slot.busy)}</p>` : ""}
+      ${merges ? `<p class="office-merge">Espera o seu merge:</p><ul class="office-tasks">${merges}</ul>` : ""}
+    </div>` : "";
   const tasks = s.topTasks.map(task => `<li><span class="tag">${escapeHtml(task.status)}</span> ${escapeHtml(task.title)}</li>`).join("")
     || "<li class='muted'>Sem tarefas abertas.</li>";
   info.innerHTML = `
@@ -515,6 +654,7 @@ function renderPanel() {
       <div class="${s.pendingDecisions ? "alert" : ""}"><b>${s.pendingDecisions}</b><span>Decisões pendentes</span></div>
       <div><b>${s.projects}</b><span>Projetos</span></div>
     </div>
+    ${now}
     <h3>Próximas tarefas</h3>
     <ul class="office-tasks">${tasks}</ul>
     <div class="office-actions">
@@ -532,6 +672,33 @@ panel?.addEventListener("click", event => {
   else if ("officeHome" in target.dataset) goHome();
 });
 
+// Sentado na cadeira ou de pé (andando). Só mexe quando a pose muda.
+function setPose(avatar, walking) {
+  const data = avatar.userData;
+  if (data.walking === walking) return;
+  data.walking = walking;
+  if (walking) {
+    data.legs.rotation.x = Math.PI / 2;
+    data.legs.position.set(0, 0.32, 0);
+    data.head.position.y = 1.8;
+    data.hair.position.y = 1.83;
+    data.armL.position.set(-0.3, 1.25, 0);
+    data.armR.position.set(0.3, 1.25, 0);
+  } else {
+    data.legs.rotation.x = 0;
+    data.legs.position.set(0, 0.55, -0.22);
+    data.head.position.y = 1.55;
+    data.hair.position.y = 1.58;
+    data.armL.position.set(-0.3, 1.0, -0.22);
+    data.armR.position.set(0.3, 1.0, -0.22);
+    data.armL.rotation.x = Math.PI / 2.4;
+    data.armR.rotation.x = Math.PI / 2.4;
+    data.body.position.y = 0.95;
+    avatar.position.set(0, 0, data.seat.z);
+    avatar.rotation.y = Math.PI;
+  }
+}
+
 function animate() {
   if (!visible || !renderer) return;
   requestAnimationFrame(animate);
@@ -548,19 +715,40 @@ function animate() {
 
   for (const [role, room] of rooms) {
     const { mood } = room.data.stats;
-    const { head, armL, armR, body } = room.avatar.userData;
+    const slot = live.byRole[role] ?? { busy: null, merges: [] };
+    const busy = Boolean(slot.busy);
+    const waiting = slot.merges.length > 0 || mood === "attention";
+    const avatar = room.avatar;
+    const { head, armL, armR, body } = avatar.userData;
     const phase = role.charCodeAt(1) * 0.7;
-    if (!reducedMotion) {
-      // trabalhando: digita; na fila: olha o monitor; livre: respira devagar
-      const typing = mood === "working" || mood === "attention";
-      armL.rotation.x = Math.PI / 2.4 + (typing ? Math.sin(time * 14 + phase) * 0.12 : 0);
-      armR.rotation.x = Math.PI / 2.4 + (typing ? Math.sin(time * 14 + phase + 1.6) * 0.12 : 0);
+    // Livre de verdade (sem tarefas, sem IA, sem PR): levanta e anda pela sala.
+    const walking = !reducedMotion && mood === "idle" && !busy && !waiting;
+    setPose(avatar, walking);
+    if (walking) {
+      const angle = time * 0.35 + phase;
+      avatar.position.x = Math.sin(angle) * 1.8;
+      avatar.position.z = avatar.userData.seat.walkZ;
+      avatar.rotation.y = Math.cos(angle) >= 0 ? Math.PI / 2 : -Math.PI / 2;
+      armL.rotation.x = Math.sin(time * 6 + phase) * 0.5;
+      armR.rotation.x = -Math.sin(time * 6 + phase) * 0.5;
+      head.rotation.y = 0;
+      body.position.y = 1.2 + Math.abs(Math.sin(time * 6 + phase)) * 0.03;
+    } else if (!reducedMotion) {
+      // gerando com IA ou trabalhando: digita; na fila: olha o monitor
+      const typing = busy || mood === "working" || mood === "attention";
+      const speed = busy ? 20 : 14;
+      armL.rotation.x = Math.PI / 2.4 + (typing ? Math.sin(time * speed + phase) * 0.14 : 0);
+      armR.rotation.x = Math.PI / 2.4 + (typing ? Math.sin(time * speed + phase + 1.6) * 0.14 : 0);
       head.rotation.y = Math.sin(time * (mood === "idle" ? 0.5 : 1.2) + phase) * (mood === "idle" ? 0.35 : 0.15);
       body.position.y = 0.95 + Math.sin(time * 2 + phase) * 0.01;
     }
-    const pulse = mood === "attention" ? 0.45 + 0.4 * Math.sin(time * 4) : 0;
-    room.ring.material.opacity = pulse;
-    room.light.intensity = (mood === "idle" ? 3 : 6) + (mood === "attention" ? 4 * Math.max(0, Math.sin(time * 4)) : 0);
+    // Anel no chão: vermelho quando algo espera por você; na cor do diretor
+    // quando ele está gerando com IA.
+    const wave = 0.5 + 0.5 * Math.sin(time * 4);
+    room.ring.material.color.setHex(waiting ? 0xff3b5c : room.data.color);
+    room.ring.material.opacity = waiting ? 0.45 + 0.4 * Math.sin(time * 4) : busy ? 0.35 + 0.45 * wave : 0;
+    room.light.intensity = (mood === "idle" && !busy ? 3 : 6) + (waiting ? 4 * Math.max(0, Math.sin(time * 4)) : 0) + (busy ? 3 * wave : 0);
+    if (room.alert.visible && !reducedMotion) room.alert.position.y = 1.9 + Math.sin(time * 3) * 0.08;
     room.sign.visible = role !== selected;
     const highlight = role === selected ? 1 : 0.75;
     room.neon.color.setHex(room.data.color).multiplyScalar(highlight);
@@ -606,5 +794,9 @@ window.addEventListener("apex:view", event => {
 
 window.addEventListener("apex:rendered", refresh);
 window.addEventListener("apex:state-saved", refresh);
+window.addEventListener("apex:live", () => {
+  refreshLive();
+  renderPanel();
+});
 
 window.apexOffice = Object.freeze({ select: role => select(role), home: () => goHome() });

@@ -154,6 +154,8 @@ async function send(text) {
   if (!question || sending || !currentRole) return;
   const role = currentRole;
   sending = true;
+  window.apexChatRole = role; // o Escritório 3D mostra o diretor respondendo
+  window.dispatchEvent(new CustomEvent("apex:live"));
   history.push({ question, answer: "escrevendo…", pending: true });
   renderChat();
   try {
@@ -176,6 +178,8 @@ async function send(text) {
     renderChat("Não foi possível falar com o diretor. Tente de novo.", "error");
   } finally {
     sending = false;
+    window.apexChatRole = null;
+    window.dispatchEvent(new CustomEvent("apex:live"));
   }
 }
 

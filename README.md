@@ -1,6 +1,6 @@
 # Apex Virtual Group
 
-Protótipo responsivo do centro de comando da Apex Virtual Group, pensado para iPadOS e computadores. Versão atual: **0.11.0** ("Apex Core").
+Protótipo responsivo do centro de comando da Apex Virtual Group, pensado para iPadOS e computadores. Versão atual: **0.12.0** ("Apex Core").
 
 ## O que já existe
 - Dashboard responsivo com cinco vistas: Visão geral, Conselho, Projetos, Tarefas e Documentos.
@@ -106,6 +106,16 @@ Vista **Escritório 3D**: a sede virtual da Apex, com os 9 diretores do conselho
 - **Conversa com um diretor** (Escritório 3D → tocar numa sala): o diretor responde com base no perfil, no conselho e nas tarefas e decisões dele. As respostas têm **Virar tarefa** e **Virar decisão** (pendente da sua aprovação).
 - Histórico e auditoria em `agent_messages` (o navegador só lê; quem grava é a função). Limite de **60 mensagens por 24 h** por organização (`CHAT_DAILY_LIMIT`).
 - Usa o mesmo provedor dos planos (Groq grátis, ou Claude). Uma mensagem gasta ~2 mil tokens.
+
+## Escritório 3D ao vivo (v0.12.0)
+O Escritório 3D mostra o que cada diretor está fazendo **agora**, inspirado no Pixel Agents:
+
+- **Balão em cima do diretor** quando ele está gerando com IA: o CTO "construindo a ferramenta…", quem propôs a decisão "escrevendo o plano…", o CMO "lendo as tendências…" (radar) e quem está na conversa "respondendo você…". O anel no chão pulsa na cor dele e ele digita mais rápido.
+- **Alerta "!" vermelho** e o balão "PR #N espera o seu merge" quando um Draft PR da Bridge continua aberto no GitHub. O app confirma o estado na API pública do GitHub (sem login, até 10 PRs, guardado por 10 minutos) e só avisa quando o PR está mesmo aberto.
+- **Selo "AO VIVO"** na cena (por exemplo, "2 diretores trabalhando · 1 PR espera você"), selos **IA** e **PR** nos cards das salas e o bloco **Agora** no painel da sala, com o link do PR.
+- **Diretores livres** (sem tarefas, sem IA, sem PR) levantam e andam pela sala. Com "reduzir movimento" ativo no aparelho, ficam sentados.
+
+O modelo (`liveActivity` em `office-core.js`) é testado em Node; o desenho fica em `office3d.js`.
 
 ## Fábrica de ferramentas (v0.11.0)
 A Apex transforma assuntos em alta em **ferramentas web gratuitas** (calculadoras, geradores, conversores, checklists) publicadas no GitHub Pages. Você só aprova; o resto é dos agentes.

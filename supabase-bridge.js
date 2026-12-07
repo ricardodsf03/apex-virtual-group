@@ -5,13 +5,72 @@
 // pendentes. Chama a Edge Function "bridge", que abre Draft PRs no GitHub.
 // Só funciona com sessão iniciada; no modo local os botões não aparecem.
 
+import { parsePrUrl } from "./office-core.js";
+
 let client = null;
 let organizationId = null;
 const runs = {};
 window.apexBridgeRuns = runs;
+// Estado de cada PR no GitHub ("open", "closed" ou "merged"), para o
+// Escritório 3D avisar só dos PRs que ainda esperam o seu merge.
+const prStates = {};
+window.apexPrStates = prStates;
+window.apexRadarRunning = false;
+
+// Avisa o Escritório 3D de que algo mudou no estado ao vivo.
+function notifyLive() {
+  window.dispatchEvent(new CustomEvent("apex:live"));
+}
 
 function rerender() {
   if (typeof window.renderDecisions === "function") window.renderDecisions();
+  notifyLive();
+}
+
+// O repositório é público: a API do GitHub responde sem login (60 pedidos
+// por hora). Guarda o resultado por 10 minutos e verifica no máximo 10 PRs.
+const PR_CACHE_KEY = "apex.prStates.v1";
+const PR_CACHE_MS = 10 * 60 * 1000;
+
+function readPrCache() {
+  try {
+    const cached = JSON.parse(sessionStorage.getItem(PR_CACHE_KEY) || "{}");
+    return cached && typeof cached === "object" ? cached : {};
+  } catch {
+    return {};
+  }
+}
+
+async function checkPullRequests() {
+  const cache = readPrCache();
+  const now = Date.now();
+  const opened = Object.values(runs)
+    .filter(run => run.status === "opened" && parsePrUrl(run.pr_url))
+    .sort((a, b) => Number(b.pr_number) - Number(a.pr_number))
+    .slice(0, 10);
+  let changed = false;
+  for (const run of opened) {
+    const pr = parsePrUrl(run.pr_url);
+    const hit = cache[run.pr_url];
+    if (hit && now - hit.at < PR_CACHE_MS) {
+      if (prStates[pr.number] !== hit.state) { prStates[pr.number] = hit.state; changed = true; }
+      continue;
+    }
+    try {
+      const response = await fetch(`https://api.github.com/repos/${pr.owner}/${pr.repo}/pulls/${pr.number}`, {
+        headers: { Accept: "application/vnd.github+json" }
+      });
+      if (!response.ok) break; // limite atingido ou sem rede: tenta mais tarde
+      const data = await response.json();
+      const state = data.merged_at ? "merged" : data.state === "open" ? "open" : "closed";
+      cache[run.pr_url] = { state, at: now };
+      if (prStates[pr.number] !== state) { prStates[pr.number] = state; changed = true; }
+    } catch {
+      break;
+    }
+  }
+  try { sessionStorage.setItem(PR_CACHE_KEY, JSON.stringify(cache)); } catch { /* armazenamento indisponível */ }
+  if (changed) notifyLive();
 }
 
 async function loadRuns() {
@@ -27,6 +86,7 @@ async function loadRuns() {
     for (const row of data) runs[`${row.decision_id}:${row.kind || "record"}`] = row;
   }
   rerender();
+  checkPullRequests();
 }
 
 // Lê a mensagem de erro devolvida pela função, sem expor detalhes internos.
@@ -61,6 +121,7 @@ async function send(decisionId, kind) {
       runs[key] = { decision_id: decisionId, kind, status: "failed", error: await errorMessage(error) };
     } else {
       runs[key] = { decision_id: decisionId, kind, status: "opened", pr_url: data.pr_url, pr_number: data.pr_number };
+      if (data.pr_number) prStates[data.pr_number] = "open";
       if (!data.repeated) {
         const what = { plan: "o plano", tool: "a ferramenta" }[kind] ?? "o registro";
         window.apexRecord?.("Bridge", `Abriu o Draft PR #${data.pr_number} com ${what} da decisão "${decision.title}".`, "bridge");
@@ -103,6 +164,8 @@ async function runRadar() {
   if (!client || !organizationId || radarBtn.disabled) return;
   if (!confirm("Rodar o radar? O CMO lê as tendências de hoje (Portugal e Brasil) e propõe até 3 ferramentas como decisões pendentes.")) return;
   radarBtn.disabled = true;
+  window.apexRadarRunning = true;
+  notifyLive();
   setRadar("O CMO está lendo as tendências (até 1 minuto)…");
   try {
     const { data, error } = await client.functions.invoke("bridge", { body: { action: "radar" } });
@@ -124,6 +187,8 @@ async function runRadar() {
     setRadar("Não foi possível falar com a Bridge. Tente de novo.", "error");
   } finally {
     radarBtn.disabled = false;
+    window.apexRadarRunning = false;
+    notifyLive();
   }
 }
 
@@ -138,6 +203,12 @@ window.addEventListener("apex:organization-ready", event => {
 
 window.addEventListener("apex:signed-out", () => {
   organizationId = null;
+  for (const key of Object.keys(prStates)) delete prStates[key];
   updateRadarButton();
   loadRuns();
+});
+
+// Ao abrir o escritório, confirma de novo quais PRs ainda esperam o merge.
+window.addEventListener("apex:view", event => {
+  if (event.detail?.view === "office" && organizationId) checkPullRequests();
 });
